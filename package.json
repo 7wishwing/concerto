@@ -1,0 +1,20 @@
+{
+  "name": "concerto",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Laptop artwork display and phone controller, reachable through one public address",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node scripts/up.js",
+    "share": "node scripts/share.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "selfsigned": "^5.5.0",
+    "socket.io": "^4.8.1"
+  }
+}

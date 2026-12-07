@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 700">
+  <defs>
+    <filter id="wash" x="-25%" y="-25%" width="150%" height="150%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="3" seed="21" result="noise" />
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="30" xChannelSelector="R" yChannelSelector="G" />
+      <feGaussianBlur stdDeviation="0.5" />
+    </filter>
+  </defs>
+  <g filter="url(#wash)" fill="#2c241c">
+    <circle cx="350" cy="340" r="120" opacity="0.72" />
+    <circle cx="250" cy="280" r="70" opacity="0.4" />
+    <circle cx="460" cy="250" r="48" opacity="0.5" />
+    <circle cx="420" cy="430" r="86" opacity="0.28" />
+    <circle cx="300" cy="450" r="36" opacity="0.55" />
+  </g>
+</svg>

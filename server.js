@@ -1,0 +1,284 @@
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const os = require('os');
+const path = require('path');
+const express = require('express');
+const QRCode = require('qrcode');
+const { Server } = require('socket.io');
+
+const HOST = '0.0.0.0';
+const PORT = 3000;
+const HTTPS_PORT = 3443;
+const publicDir = path.join(__dirname, 'public');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server();
+let httpsReady = false;
+
+// code -> { hostId, controllerId }
+const rooms = new Map();
+
+app.use(express.static(publicDir));
+
+app.get('/controller', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'controller.html'));
+});
+
+app.get('/api/info', (_req, res) => {
+  res.json({
+    port: PORT,
+    httpsPort: httpsReady ? HTTPS_PORT : null,
+    addresses: listLanIPv4(),
+    publicBase: readPublicBase(),
+  });
+});
+
+app.get('/api/qr', async (_req, res) => {
+  const base = readPublicBase();
+  if (!base) {
+    res.status(404).end();
+    return;
+  }
+  const png = await QRCode.toBuffer(`${base}/controller`, {
+    width: 180,
+    margin: 1,
+  });
+  res.type('png').send(png);
+});
+
+io.on('connection', (socket) => {
+  socket.on('create-room', () => {
+    if (socket.data.role === 'host' && rooms.has(socket.data.code)) {
+      socket.emit('room-created', { code: socket.data.code });
+      return;
+    }
+
+    const code = createRoomCode();
+    rooms.set(code, { hostId: socket.id, controllerId: null });
+    socket.join(code);
+    socket.data.role = 'host';
+    socket.data.code = code;
+    socket.emit('room-created', { code });
+    console.log(`[room] ${code} opened`);
+  });
+
+  socket.on('join-room', (payload) => {
+    const code = String(payload && payload.code ? payload.code : '').trim();
+    const room = rooms.get(code);
+
+    if (!/^\d{4}$/.test(code) || !room) {
+      socket.emit('join-result', {
+        ok: false,
+        message: '방 코드를 다시 확인해 주세요.',
+      });
+      return;
+    }
+
+    if (room.controllerId && room.controllerId !== socket.id) {
+      socket.emit('join-result', {
+        ok: false,
+        message: '이 방에는 이미 컨트롤러가 연결되어 있습니다.',
+      });
+      return;
+    }
+
+    if (socket.data.code && socket.data.code !== code) {
+      socket.leave(socket.data.code);
+    }
+
+    room.controllerId = socket.id;
+    socket.join(code);
+    socket.data.role = 'controller';
+    socket.data.code = code;
+    socket.emit('join-result', { ok: true, code });
+    io.to(room.hostId).emit('controller-joined');
+    console.log(`[room] ${code} controller joined`);
+  });
+
+  socket.on('input', (payload) => {
+    if (socket.data.role !== 'controller') return;
+
+    const room = rooms.get(socket.data.code);
+    if (!room || room.controllerId !== socket.id) return;
+    if (!payload || payload.name !== 'A') return;
+
+    io.to(room.hostId).emit('input', { name: 'A' });
+    console.log(`[room] ${socket.data.code} input A`);
+  });
+
+  socket.on('orientation', (payload) => {
+    if (socket.data.role !== 'controller') return;
+
+    const room = rooms.get(socket.data.code);
+    if (!room || room.controllerId !== socket.id) return;
+
+    const x = clampUnit(payload && payload.x);
+    const y = clampUnit(payload && payload.y);
+    if (x === null || y === null) return;
+
+    io.to(room.hostId).emit('orientation', { x, y });
+  });
+
+  socket.on('touch', (payload) => {
+    if (socket.data.role !== 'controller') return;
+
+    const room = rooms.get(socket.data.code);
+    if (!room || room.controllerId !== socket.id) return;
+
+    const x = clamp01(payload && payload.x);
+    const y = clamp01(payload && payload.y);
+    if (x === null || y === null) return;
+
+    io.to(room.hostId).emit('touch', {
+      x,
+      y,
+      active: payload.active ? 1 : 0,
+    });
+  });
+
+  socket.on('disconnect', () => {
+    const { role, code } = socket.data;
+    const room = rooms.get(code);
+    if (!room) return;
+
+    if (role === 'host' && room.hostId === socket.id) {
+      io.to(code).emit('room-closed');
+      rooms.delete(code);
+      console.log(`[room] ${code} closed`);
+      return;
+    }
+
+    if (role === 'controller' && room.controllerId === socket.id) {
+      room.controllerId = null;
+      io.to(room.hostId).emit('controller-left');
+      console.log(`[room] ${code} controller left`);
+    }
+  });
+});
+
+start();
+
+async function start() {
+  const addresses = listLanIPv4();
+  io.attach(server);
+
+  try {
+    const certificate = await loadCertificate(addresses);
+    const httpsServer = https.createServer(certificate, app);
+    io.attach(httpsServer);
+    await listen(httpsServer, HTTPS_PORT);
+    httpsReady = true;
+  } catch (error) {
+    console.log(`HTTPS를 열지 못했습니다. 기울기 센서는 https 주소가 필요합니다. ${error.message}`);
+  }
+
+  await listen(server, PORT);
+  console.log(`CONCERTO listening on http://${HOST}:${PORT}`);
+  console.log(`Game screen  →  http://localhost:${PORT}`);
+  if (addresses.length === 0) {
+    console.log('LAN address not found yet. Connect this PC to Wi-Fi, then restart.');
+    return;
+  }
+  for (const address of addresses) {
+    console.log(`Controller   →  http://${address}:${PORT}/controller`);
+    if (httpsReady) {
+      console.log(`Tilt sensor  →  https://${address}:${HTTPS_PORT}/controller`);
+    }
+  }
+}
+
+function clampUnit(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  return Math.max(-1, Math.min(1, number));
+}
+
+function clamp01(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  return Math.max(0, Math.min(1, number));
+}
+
+function listen(webServer, port) {
+  return new Promise((resolve, reject) => {
+    webServer.once('error', reject);
+    webServer.listen(port, HOST, () => {
+      webServer.off('error', reject);
+      resolve();
+    });
+  });
+}
+
+async function loadCertificate(addresses) {
+  const dir = path.join(__dirname, 'certs');
+  const keyPath = path.join(dir, 'key.pem');
+  const certPath = path.join(dir, 'cert.pem');
+  const hostsPath = path.join(dir, 'hosts.txt');
+  const hosts = ['localhost', '127.0.0.1', ...addresses].join(',');
+
+  if (fs.existsSync(keyPath) && fs.existsSync(certPath) && fs.existsSync(hostsPath)) {
+    if (fs.readFileSync(hostsPath, 'utf8') === hosts) {
+      return {
+        key: fs.readFileSync(keyPath),
+        cert: fs.readFileSync(certPath),
+      };
+    }
+  }
+
+  const selfsigned = require('selfsigned');
+  const pems = await selfsigned.generate([{ name: 'commonName', value: 'CONCERTO' }], {
+    algorithm: 'sha256',
+    keySize: 2048,
+    days: 825,
+    extensions: [
+      { name: 'basicConstraints', cA: false },
+      { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
+      { name: 'extKeyUsage', serverAuth: true },
+      {
+        name: 'subjectAltName',
+        altNames: [
+          { type: 2, value: 'localhost' },
+          { type: 7, ip: '127.0.0.1' },
+          ...addresses.map((ip) => ({ type: 7, ip })),
+        ],
+      },
+    ],
+  });
+
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(keyPath, pems.private);
+  fs.writeFileSync(certPath, pems.cert);
+  fs.writeFileSync(hostsPath, hosts);
+  return { key: pems.private, cert: pems.cert };
+}
+
+function createRoomCode() {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const code = String(Math.floor(1000 + Math.random() * 9000));
+    if (!rooms.has(code)) return code;
+  }
+  return String(Date.now()).slice(-4);
+}
+
+function readPublicBase() {
+  const fromEnv = process.env.PUBLIC_BASE_URL;
+  if (fromEnv) return fromEnv.trim().replace(/\/$/, '');
+  try {
+    return fs.readFileSync(path.join(__dirname, '.tunnel-url'), 'utf8').trim().replace(/\/$/, '');
+  } catch (error) {
+    return '';
+  }
+}
+
+function listLanIPv4() {
+  const addresses = [];
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries || []) {
+      const isIPv4 = entry.family === 'IPv4' || entry.family === 4;
+      if (isIPv4 && !entry.internal) addresses.push(entry.address);
+    }
+  }
+  return addresses;
+}
