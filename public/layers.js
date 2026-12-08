@@ -1,167 +1,361 @@
 window.ConcertoLayers = {
   create(field) {
-    const sources = [
-      { src: '/images/tone-light.png?v=match', note: 3 },
-      { src: '/images/tone-mid.png?v=match', note: 2 },
-      { src: '/images/tone-dark.png?v=match', note: 1 },
-      { src: '/images/tone-deep.png?v=match', note: 0 },
-    ];
-    const energy = [0, 0, 0, 0];
+    const BINS = 96;
+    const SIZE = 520;
+    const noise = makeNoise(128, 11);
 
-    const layers = sources.map((source, index) => {
-      const el = document.createElement('img');
-      el.className = 'ink';
-      el.src = source.src;
-      el.alt = '';
-      el.draggable = false;
-      el.style.height = '94vmin';
-      el.style.width = 'auto';
-      el.style.zIndex = String(index + 1);
-      field.appendChild(el);
-      return {
-        note: source.note,
-        el,
-        x: 0,
-        y: 0,
-        scale: 1,
-        rot: 0,
-        opacity: 0.55,
-        tx: 0,
-        ty: 0,
-        tScale: 1,
-        tRot: 0,
-        tOpacity: 0.55,
-      };
-    });
+    const canvas = document.createElement('canvas');
+    canvas.className = 'ink-canvas';
+    field.appendChild(canvas);
+    const view = canvas.getContext('2d', { alpha: false });
 
+    const stains = [];
+    const open = [];
+    const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
     const touch = {
-      x: 0.5,
-      y: 0.5,
-      tx: 0.5,
-      ty: 0.5,
-      x2: 0.5,
-      y2: 0.5,
-      tx2: 0.5,
-      ty2: 0.5,
-      x3: 0.5,
-      y3: 0.5,
-      tx3: 0.5,
-      ty3: 0.5,
-      x4: 0.5,
-      y4: 0.5,
-      tx4: 0.5,
-      ty4: 0.5,
-      active: 0,
-      second: 0,
-      third: 0,
-      fourth: 0,
-      speed: 0,
+      x: 0.5, y: 0.5, tx: 0.5, ty: 0.5,
+      x2: 0.5, y2: 0.5, tx2: 0.5, ty2: 0.5,
+      x3: 0.5, y3: 0.5, tx3: 0.5, ty3: 0.5,
+      x4: 0.5, y4: 0.5, tx4: 0.5, ty4: 0.5,
+      active: 0, second: 0, third: 0, fourth: 0,
     };
-    const gyro = { x: 0, y: 0, tx: 0, ty: 0 };
-    let pulse = 0;
+    let width = 0;
+    let height = 0;
+    let last = 0;
 
-    function setTouch(sample) {
-      if (!Number.isFinite(sample.x) || !Number.isFinite(sample.y)) return;
-      touch.tx = sample.x;
-      touch.ty = sample.y;
-      touch.active = sample.active ? 1 : 0;
-      const second = sample.active2 && Number.isFinite(sample.x2) && Number.isFinite(sample.y2);
-      const third = sample.active3 && Number.isFinite(sample.x3) && Number.isFinite(sample.y3);
-      const fourth = sample.active4 && Number.isFinite(sample.x4) && Number.isFinite(sample.y4);
-      touch.second = second ? 1 : 0;
-      touch.third = third ? 1 : 0;
-      touch.fourth = fourth ? 1 : 0;
-      if (second) {
-        touch.tx2 = sample.x2;
-        touch.ty2 = sample.y2;
-      }
-      if (third) {
-        touch.tx3 = sample.x3;
-        touch.ty3 = sample.y3;
-      }
-      if (fourth) {
-        touch.tx4 = sample.x4;
-        touch.ty4 = sample.y4;
-      }
+    function resize() {
+      const rect = field.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const nextW = Math.max(1, Math.round(rect.width * dpr));
+      const nextH = Math.max(1, Math.round(rect.height * dpr));
+      if (nextW === width && nextH === height) return;
+      width = nextW;
+      height = nextH;
+      canvas.width = width;
+      canvas.height = height;
     }
 
-    function setGyro(sample) {
-      if (!Number.isFinite(sample.x) || !Number.isFinite(sample.y)) return;
-      gyro.tx = sample.x;
-      gyro.ty = sample.y;
+    function spawn(px, py, link) {
+      const blot = document.createElement('canvas');
+      blot.width = SIZE;
+      blot.height = SIZE;
+      const ctx = blot.getContext('2d', { willReadFrequently: true });
+      const reach = new Float32Array(BINS);
+      const target = new Float32Array(BINS);
+      const rate = new Float32Array(BINS);
+      const seed = Math.random() * 40;
+      for (let i = 0; i < BINS; i += 1) {
+        const angle = (i / BINS) * Math.PI * 2;
+        const lobe = fbm(noise, Math.cos(angle) * 1.4 + seed, Math.sin(angle) * 1.4);
+        const jag = fbm(noise, Math.cos(angle) * 3.6 + seed, Math.sin(angle) * 3.6 + 4);
+        target[i] = SIZE * 0.42 * (0.22 + lobe * 1.15) * (0.7 + jag * 0.55);
+        rate[i] = 0.18 + fbm(noise, i * 0.17, seed) * 0.82;
+        reach[i] = target[i] * (0.2 + rate[i] * 0.06);
+      }
+      smoothBins(target, 4);
+      const lobes = [0, 1, 2].map((index) => {
+        const angle = fbm(noise, seed + index, 1.4) * Math.PI * 2;
+        const dist = 18 + fbm(noise, seed, index + 2) * 34;
+        return {
+          x: Math.cos(angle) * dist,
+          y: Math.sin(angle) * dist,
+          scale: index === 0 ? 1 : 0.42 + fbm(noise, index, seed) * 0.28,
+        };
+      });
+      const stain = {
+        x: px,
+        y: py,
+        reach,
+        target,
+        rate,
+        amount: 0.42,
+        held: link !== false,
+        dirty: true,
+        canvas: blot,
+        ctx,
+        image: ctx.createImageData(SIZE, SIZE),
+        lobes,
+        seed,
+      };
+      stains.push(stain);
+      if (link !== false) open.push(stain);
+      return stain;
+    }
+
+    function grow(stain, dt) {
+      const hold = stain.held ? 1 : 0.22;
+      if (stain.held) stain.amount = Math.min(1, stain.amount + dt * 0.22);
+      let moved = false;
+      for (let i = 0; i < BINS; i += 1) {
+        const angle = (i / BINS) * Math.PI * 2;
+        const bias = 1 + tilt.x * Math.cos(angle) * 0.9 + tilt.y * Math.sin(angle) * 0.9;
+        const step = stain.rate[i] * (10 + stain.amount * 16) * Math.max(0.2, bias) * hold * dt;
+        const next = stain.reach[i] + (stain.target[i] * (0.72 + stain.amount * 0.38) - stain.reach[i]) * Math.min(0.12, step);
+        if (Math.abs(next - stain.reach[i]) > 0.08) moved = true;
+        stain.reach[i] = next;
+        if (!stain.held) stain.rate[i] *= 0.994;
+      }
+      if (moved) stain.dirty = true;
+    }
+
+    function paint(stain) {
+      const data = stain.image.data;
+      const cx = SIZE / 2;
+      const cy = SIZE / 2;
+      let maxReach = 1;
+      for (let i = 0; i < BINS; i += 1) maxReach = Math.max(maxReach, stain.reach[i]);
+
+      for (let y = 0; y < SIZE; y += 1) {
+        for (let x = 0; x < SIZE; x += 1) {
+          const idx = (y * SIZE + x) * 4;
+          const dx = x - cx;
+          const dy = y - cy;
+          if (dx * dx + dy * dy > maxReach * maxReach * 1.15) {
+            data[idx + 3] = 0;
+            continue;
+          }
+
+          const angle = Math.atan2(dy, dx);
+          const reach = reachAt(stain, angle);
+          const wx = (sample(noise, x * 0.017 + stain.seed, y * 0.017) - 0.5) * reach * 0.55;
+          const wy = (sample(noise, x * 0.017 + 6, y * 0.017 + stain.seed) - 0.5) * reach * 0.55;
+          let field = -1;
+          stain.lobes.forEach((lobe) => {
+            const dist = Math.hypot(dx - lobe.x + wx, dy - lobe.y + wy);
+            field = Math.max(field, lobe.scale - dist / Math.max(reach, 1));
+          });
+
+          const pools = sample(noise, x * 0.028 + stain.seed, y * 0.026);
+          const veins = ridged(noise, x * 0.07 + stain.seed, y * 0.08);
+          const wet = smooth(0.0, 0.16, field);
+          const ridge = ridged(noise, x * 0.11 + 4, y * 0.15 + stain.seed);
+          const fiber = field > -0.08 && field < 0.05 && ridge > 0.93;
+
+          const depth = smooth(0.12, 0.62, field);
+          let pigment = 0;
+          if (wet > 0) {
+            pigment = wet * 0.2 + depth * (0.42 + pools * 0.85);
+            pigment *= 0.9 + 0.1 * (1 - veins);
+          }
+          if (fiber && ridge > 0.93) pigment = Math.max(pigment, (ridge - 0.93) * 0.9);
+          if (pigment <= 0) {
+            data[idx + 3] = 0;
+            continue;
+          }
+          const alpha = Math.max(0, Math.min(1, pigment * (0.8 + stain.amount * 0.28)));
+          data[idx] = 14;
+          data[idx + 1] = 12;
+          data[idx + 2] = 11;
+          data[idx + 3] = Math.round(alpha * 255);
+        }
+      }
+      stain.ctx.putImageData(stain.image, 0, 0);
+      stain.dirty = false;
+    }
+
+    function composite() {
+      view.fillStyle = '#ffffff';
+      view.fillRect(0, 0, width, height);
+      view.filter = 'blur(0.35px)';
+      stains.forEach((stain) => {
+        view.drawImage(stain.canvas, stain.x - SIZE / 2, stain.y - SIZE / 2);
+      });
+      view.filter = 'none';
+    }
+
+    function fingers() {
+      const points = [];
+      if (touch.active) points.push({ x: touch.tx * width, y: touch.ty * height });
+      if (touch.second) points.push({ x: touch.tx2 * width, y: touch.ty2 * height });
+      if (touch.third) points.push({ x: touch.tx3 * width, y: touch.ty3 * height });
+      if (touch.fourth) points.push({ x: touch.tx4 * width, y: touch.ty4 * height });
+      return points;
+    }
+
+    function assign(points) {
+      const used = new Set();
+      open.forEach((stain) => {
+        let best = -1;
+        let bestDist = 90;
+        points.forEach((point, index) => {
+          if (used.has(index)) return;
+          const dist = Math.hypot(point.x - stain.x, point.y - stain.y);
+          if (dist < bestDist) {
+            best = index;
+            bestDist = dist;
+          }
+        });
+        if (best >= 0) used.add(best);
+        stain.held = best >= 0;
+      });
+      for (let i = open.length - 1; i >= 0; i -= 1) {
+        if (!open[i].held) open.splice(i, 1);
+      }
+      points.forEach((point, index) => {
+        if (used.has(index)) return;
+        spawn(point.x, point.y);
+      });
     }
 
     function step(now) {
-      const previousX = touch.x;
-      const previousY = touch.y;
-      touch.x = lerp(touch.x, touch.tx, 0.18);
-      touch.y = lerp(touch.y, touch.ty, 0.18);
-      touch.x2 = lerp(touch.x2, touch.tx2, 0.18);
-      touch.y2 = lerp(touch.y2, touch.ty2, 0.18);
-      touch.x3 = lerp(touch.x3, touch.tx3, 0.18);
-      touch.y3 = lerp(touch.y3, touch.ty3, 0.18);
-      touch.x4 = lerp(touch.x4, touch.tx4, 0.18);
-      touch.y4 = lerp(touch.y4, touch.ty4, 0.18);
-      const instant = Math.min(1, Math.hypot(touch.x - previousX, touch.y - previousY) * 7);
-      touch.speed = lerp(touch.speed, touch.active ? instant : 0, 0.15);
+      resize();
+      if (!width || !height) return;
+      const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
+      last = now;
 
-      gyro.x = lerp(gyro.x, gyro.tx, 0.08);
-      gyro.y = lerp(gyro.y, gyro.ty, 0.08);
-      pulse *= 0.94;
+      touch.x = lerp(touch.x, touch.tx, 0.2);
+      touch.y = lerp(touch.y, touch.ty, 0.2);
+      touch.x2 = lerp(touch.x2, touch.tx2, 0.2);
+      touch.y2 = lerp(touch.y2, touch.ty2, 0.2);
+      touch.x3 = lerp(touch.x3, touch.tx3, 0.2);
+      touch.y3 = lerp(touch.y3, touch.ty3, 0.2);
+      touch.x4 = lerp(touch.x4, touch.tx4, 0.2);
+      touch.y4 = lerp(touch.y4, touch.ty4, 0.2);
+      tilt.x = lerp(tilt.x, tilt.tx, 0.06);
+      tilt.y = lerp(tilt.y, tilt.ty, 0.06);
 
-      const driftX = Math.sin(now / 9000) * 1.5 + (touch.x - 0.5) * 6 + gyro.x * 2;
-      const driftY = Math.cos(now / 11000) * 1.1 + (touch.y - 0.5) * 4.5 + gyro.y * 1.5;
+      assign(fingers());
 
-      layers.forEach((layer) => {
-        const bloom = energy[layer.note];
-        aim(layer, {
-          x: driftX,
-          y: driftY,
-          scale: 1 + bloom * 0.12,
-          rot: 0,
-          opacity: 1,
-        });
-        energy[layer.note] *= 0.993;
+      stains.forEach((stain) => grow(stain, dt));
+      stains.forEach((stain) => {
+        if (stain.dirty) paint(stain);
       });
-
-      layers.forEach((layer) => {
-        layer.x = lerp(layer.x, layer.tx, 0.07);
-        layer.y = lerp(layer.y, layer.ty, 0.07);
-        layer.scale = lerp(layer.scale, layer.tScale, 0.22);
-        layer.rot = lerp(layer.rot, layer.tRot, 0.07);
-        layer.opacity = lerp(layer.opacity, layer.tOpacity, 0.08);
-        layer.el.style.opacity = String(clamp01(layer.opacity));
-        layer.el.style.transform = `translate(calc(-50% + ${layer.x}vw), calc(-50% + ${layer.y}vh)) rotate(${layer.rot}deg) scale(${layer.scale})`;
-      });
+      composite();
     }
 
+    window.addEventListener('resize', resize);
+    resize();
+
     return {
-      setTouch,
-      setGyro,
-      note(index, amount) {
-        if (!Number.isFinite(index) || index < 0 || index >= energy.length) return;
-        energy[index] = Math.max(energy[index], amount);
+      setTouch(sample) {
+        if (!Number.isFinite(sample.x) || !Number.isFinite(sample.y)) return;
+        touch.tx = sample.x;
+        touch.ty = sample.y;
+        touch.active = sample.active ? 1 : 0;
+        const second = sample.active2 && Number.isFinite(sample.x2) && Number.isFinite(sample.y2);
+        const third = sample.active3 && Number.isFinite(sample.x3) && Number.isFinite(sample.y3);
+        const fourth = sample.active4 && Number.isFinite(sample.x4) && Number.isFinite(sample.y4);
+        touch.second = second ? 1 : 0;
+        touch.third = third ? 1 : 0;
+        touch.fourth = fourth ? 1 : 0;
+        if (second) {
+          touch.tx2 = sample.x2;
+          touch.ty2 = sample.y2;
+        }
+        if (third) {
+          touch.tx3 = sample.x3;
+          touch.ty3 = sample.y3;
+        }
+        if (fourth) {
+          touch.tx4 = sample.x4;
+          touch.ty4 = sample.y4;
+        }
       },
-      pulse() {
-        pulse = 1;
+      setGyro(sample) {
+        if (!Number.isFinite(sample.x) || !Number.isFinite(sample.y)) return;
+        tilt.tx = sample.x;
+        tilt.ty = sample.y;
       },
+      note() {},
+      pulse() {},
       step,
     };
   },
 };
 
-function aim(layer, pose) {
-  layer.tx = pose.x;
-  layer.ty = pose.y;
-  layer.tScale = pose.scale;
-  layer.tRot = pose.rot;
-  layer.tOpacity = pose.opacity;
+function smoothBins(values, times) {
+  const copy = new Float32Array(values.length);
+  for (let pass = 0; pass < times; pass += 1) {
+    for (let i = 0; i < values.length; i += 1) {
+      const a = values[(i - 1 + values.length) % values.length];
+      const b = values[i];
+      const c = values[(i + 1) % values.length];
+      copy[i] = a * 0.25 + b * 0.5 + c * 0.25;
+    }
+    values.set(copy);
+  }
+}
+
+function reachAt(stain, angle) {
+  const t = ((angle + Math.PI) / (Math.PI * 2)) * 96;
+  const i = Math.floor(t) % 96;
+  const f = t - Math.floor(t);
+  const a = stain.reach[i];
+  const b = stain.reach[(i + 1) % 96];
+  return a + (b - a) * f;
+}
+
+function binAt(angle) {
+  const turns = (angle + Math.PI) / (Math.PI * 2);
+  return Math.floor(turns * 96) % 96;
+}
+
+function makeNoise(size, seed) {
+  const random = mulberry32(seed);
+  const raw = new Float32Array(size * size);
+  for (let i = 0; i < raw.length; i += 1) raw[i] = random();
+  const smooth = new Float32Array(size * size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let sum = 0;
+      for (let oy = -1; oy <= 1; oy += 1) {
+        for (let ox = -1; ox <= 1; ox += 1) {
+          const sx = (x + ox + size) % size;
+          const sy = (y + oy + size) % size;
+          sum += raw[sy * size + sx];
+        }
+      }
+      smooth[y * size + x] = sum / 9;
+    }
+  }
+  smooth.size = size;
+  return smooth;
+}
+
+function sample(noise, x, y) {
+  const size = noise.size;
+  const fx = ((x % size) + size) % size;
+  const fy = ((y % size) + size) % size;
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const x1 = (x0 + 1) % size;
+  const y1 = (y0 + 1) % size;
+  const a = noise[y0 * size + x0];
+  const b = noise[y0 * size + x1];
+  const c = noise[y1 * size + x0];
+  const d = noise[y1 * size + x1];
+  return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
+}
+
+function fbm(noise, x, y) {
+  const a = sample(noise, x * 8, y * 8);
+  const b = sample(noise, x * 16 + 20, y * 16 + 8);
+  return a * 0.65 + b * 0.35;
+}
+
+function ridged(noise, x, y) {
+  const n = sample(noise, x, y);
+  return 1 - Math.abs(n * 2 - 1);
+}
+
+function smooth(edge0, edge1, value) {
+  const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
 
 function lerp(from, to, amount) {
   return from + (to - from) * amount;
 }
 
-function clamp01(value) {
-  return Math.max(0, Math.min(1, value));
+function mulberry32(seed) {
+  let value = seed;
+  return function random() {
+    value |= 0;
+    value = (value + 0x6d2b79f5) | 0;
+    let t = Math.imul(value ^ (value >>> 15), 1 | value);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
