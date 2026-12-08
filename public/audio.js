@@ -23,9 +23,11 @@ window.ConcertoAudio = {
     let deepA = null;
     let deepB = null;
     let shore = null;
+    let beach = null;
+    let beachGain = null;
     let opened = false;
-    let wasActive = 0;
-    let wasSecond = 0;
+    let held = 0;
+    let pendingNotes = [];
     let touches = 0;
     let phrase = 0;
     let nextIdle = 0;
@@ -33,8 +35,16 @@ window.ConcertoAudio = {
 
     function unlock() {
       ensure();
-      if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
-      const pending = ctx.resume();
+      if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
+        const pending = ctx.resume();
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      }
+      startBeach();
+    }
+
+    function startBeach() {
+      if (!beach || !beach.paused) return;
+      const pending = beach.play();
       if (pending && typeof pending.catch === 'function') pending.catch(() => {});
     }
 
@@ -94,6 +104,22 @@ window.ConcertoAudio = {
       deepGain.connect(master);
       deepA.start();
       deepB.start();
+
+      beach = document.createElement('audio');
+      beach.src = '/audio/songjeong.m4a?v=aac';
+      beach.loop = true;
+      beach.preload = 'auto';
+      beach.hidden = true;
+      document.body.appendChild(beach);
+      const beachSource = ctx.createMediaElementSource(beach);
+      const beachFilter = ctx.createBiquadFilter();
+      beachFilter.type = 'lowpass';
+      beachFilter.frequency.value = 2400;
+      beachGain = ctx.createGain();
+      beachGain.gain.value = 0.0001;
+      beachSource.connect(beachFilter);
+      beachFilter.connect(beachGain);
+      beachGain.connect(master);
     }
 
     function setTouch(sample) {
@@ -101,8 +127,21 @@ window.ConcertoAudio = {
       touch.tx = sample.x;
       touch.ty = sample.y;
       touch.active = sample.active ? 1 : 0;
-      touch.second = sample.active2 && Number.isFinite(sample.y2) ? 1 : 0;
-      if (touch.second) touch.ty2 = sample.y2;
+      const xs = [];
+      if (touch.active) xs.push(sample.x);
+      [2, 3, 4].forEach((suffix) => {
+        const px = sample[`x${suffix}`];
+        if (sample[`active${suffix}`] && Number.isFinite(px)) xs.push(px);
+      });
+      touch.second = xs.length > 1 ? 1 : 0;
+      if (xs.length > held) {
+        xs.slice(held).forEach((x, index) => {
+          const place = held + index;
+          pendingNotes.push({ x, level: place === 0 ? 0.055 : 0.032, hammer: place === 0 });
+        });
+      }
+      held = xs.length;
+      touch.held = held;
     }
 
     function setGyro(sample) {
@@ -129,6 +168,8 @@ window.ConcertoAudio = {
         opened = true;
         nextIdle = now + 5;
       }
+      startBeach();
+      if (beachGain) beachGain.gain.setTargetAtTime(0.05, now, 2.4);
 
       const tide = 0.5 + 0.5 * Math.sin(now * 0.23);
       const wash = 0.5 + 0.5 * Math.sin(now * 0.47 + 1.4);
@@ -141,21 +182,17 @@ window.ConcertoAudio = {
       deepA.frequency.setTargetAtTime(deepNote, now, 0.9);
       deepB.frequency.setTargetAtTime(deepNote * 1.5, now, 1);
       deepFilter.frequency.setTargetAtTime(360 + touch.y * 80 + tilt * 40, now, 0.8);
-      const deepLevel = 0.015 + touch.active * 0.038 + touch.second * 0.01;
+      const deepLevel = 0.015 + touch.active * 0.038 + Math.max(0, (touch.held || 0) - 1) * 0.008;
       deepGain.gain.setTargetAtTime(deepLevel, now, touch.active ? 0.55 : 1.5);
 
-      if (touch.active && !wasActive) {
-        const index = (Math.floor(clamp01(touch.x) * 4) + touches) % 4;
+      while (pendingNotes.length) {
+        const note = pendingNotes.shift();
+        const index = (Math.floor(clamp01(note.x) * 4) + touches) % 4;
         touches += 1;
         phrase = index;
-        playBell(melody[index], 0.055);
-        playHammer();
+        playBell(melody[index], note.level);
+        if (note.hammer) playHammer();
       }
-      if (touch.second && !wasSecond) {
-        playBell(melody[(phrase + 2) % 4], 0.032);
-      }
-      wasActive = touch.active;
-      wasSecond = touch.second;
 
       if (now > nextIdle && now - lastBell > 3) {
         phrase = (phrase + 1) % 4;
