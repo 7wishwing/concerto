@@ -12,14 +12,24 @@ window.ConcertoAudio = {
       speed: 0,
     };
     const gyro = { x: 0, y: 0, tx: 0, ty: 0 };
+    const melody = [293.66, 329.63, 369.99, 440];
     let ctx = null;
-    let touchGain = null;
-    let tone = null;
-    let brush = null;
-    let gyroGain = null;
-    let gyroFilter = null;
-    let droneA = null;
-    let droneB = null;
+    let master = null;
+    let oceanLow = null;
+    let oceanAir = null;
+    let oceanFilter = null;
+    let deepFilter = null;
+    let deepGain = null;
+    let deepA = null;
+    let deepB = null;
+    let shore = null;
+    let opened = false;
+    let wasActive = 0;
+    let wasSecond = 0;
+    let touches = 0;
+    let phrase = 0;
+    let nextIdle = 0;
+    let lastBell = 0;
 
     function unlock() {
       ensure();
@@ -32,53 +42,58 @@ window.ConcertoAudio = {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
       if (!AudioContext || ctx) return;
       ctx = new AudioContext();
+      master = ctx.createGain();
+      master.gain.value = 0.0001;
+      master.connect(ctx.destination);
 
-      const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-      const data = noise.getChannelData(0);
-      for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+      shore = makeShore(ctx, 8);
+      const low = ctx.createBufferSource();
+      const air = ctx.createBufferSource();
+      low.buffer = shore;
+      air.buffer = shore;
+      low.loop = true;
+      air.loop = true;
+      const lowFilter = ctx.createBiquadFilter();
+      lowFilter.type = 'lowpass';
+      lowFilter.frequency.value = 280;
+      lowFilter.Q.value = 0.4;
+      oceanFilter = ctx.createBiquadFilter();
+      oceanFilter.type = 'lowpass';
+      oceanFilter.frequency.value = 900;
+      oceanFilter.Q.value = 0.3;
+      oceanLow = ctx.createGain();
+      oceanAir = ctx.createGain();
+      oceanLow.gain.value = 0.0001;
+      oceanAir.gain.value = 0.0001;
+      low.connect(lowFilter);
+      lowFilter.connect(oceanLow);
+      air.connect(oceanFilter);
+      oceanFilter.connect(oceanAir);
+      oceanLow.connect(master);
+      oceanAir.connect(master);
+      low.start();
+      air.start();
 
-      brush = ctx.createBufferSource();
-      brush.buffer = noise;
-      brush.loop = true;
-      const brushFilter = ctx.createBiquadFilter();
-      brushFilter.type = 'bandpass';
-      brushFilter.frequency.value = 480;
-      brushFilter.Q.value = 6;
-      touchGain = ctx.createGain();
-      touchGain.gain.value = 0;
-      brush.connect(brushFilter);
-      brushFilter.connect(touchGain);
-
-      tone = ctx.createOscillator();
-      tone.type = 'sine';
-      const toneGain = ctx.createGain();
-      toneGain.gain.value = 0.35;
-      tone.connect(toneGain);
-      toneGain.connect(touchGain);
-      touchGain.connect(ctx.destination);
-
-      droneA = ctx.createOscillator();
-      droneB = ctx.createOscillator();
-      droneA.type = 'triangle';
-      droneB.type = 'sine';
-      droneA.frequency.value = 98;
-      droneB.frequency.value = 146.8;
-      gyroFilter = ctx.createBiquadFilter();
-      gyroFilter.type = 'lowpass';
-      gyroFilter.frequency.value = 280;
-      gyroGain = ctx.createGain();
-      gyroGain.gain.value = 0;
-      droneA.connect(gyroFilter);
-      droneB.connect(gyroFilter);
-      gyroFilter.connect(gyroGain);
-      gyroGain.connect(ctx.destination);
-
-      brush.start();
-      tone.start();
-      droneA.start();
-      droneB.start();
-
-      touch.filter = brushFilter;
+      deepA = ctx.createOscillator();
+      deepB = ctx.createOscillator();
+      deepA.type = 'sine';
+      deepB.type = 'triangle';
+      deepA.frequency.value = 73.42;
+      deepB.frequency.value = 110;
+      deepFilter = ctx.createBiquadFilter();
+      deepFilter.type = 'lowpass';
+      deepFilter.frequency.value = 420;
+      deepGain = ctx.createGain();
+      deepGain.gain.value = 0.0001;
+      const fifth = ctx.createGain();
+      fifth.gain.value = 0.28;
+      deepA.connect(deepFilter);
+      deepB.connect(fifth);
+      fifth.connect(deepFilter);
+      deepFilter.connect(deepGain);
+      deepGain.connect(master);
+      deepA.start();
+      deepB.start();
     }
 
     function setTouch(sample) {
@@ -109,19 +124,86 @@ window.ConcertoAudio = {
 
       if (!ctx || ctx.state !== 'running') return;
       const now = ctx.currentTime;
-      const note = pentatonic(touch.x);
-      tone.frequency.setTargetAtTime(note, now, 0.08);
-      const brightness = touch.second ? touch.y2 : touch.y;
-      touch.filter.frequency.setTargetAtTime(240 + (1 - brightness) * 1800, now, 0.08);
-      const touchLevel = touch.active ? 0.025 + touch.speed * 0.14 + touch.second * 0.02 : 0;
-      touchGain.gain.setTargetAtTime(touchLevel, now, touch.active ? 0.05 : 0.18);
+      if (!opened) {
+        master.gain.exponentialRampToValueAtTime(1, now + 3.2);
+        opened = true;
+        nextIdle = now + 5;
+      }
 
-      const bend = Math.pow(2, gyro.x * 0.45);
-      droneA.frequency.setTargetAtTime(98 * bend, now, 0.2);
-      droneB.frequency.setTargetAtTime(146.8 * bend * (1 + gyro.y * 0.03), now, 0.2);
-      gyroFilter.frequency.setTargetAtTime(220 + Math.abs(gyro.y) * 1400, now, 0.15);
+      const tide = 0.5 + 0.5 * Math.sin(now * 0.23);
+      const wash = 0.5 + 0.5 * Math.sin(now * 0.47 + 1.4);
       const tilt = Math.min(1, Math.hypot(gyro.x, gyro.y));
-      gyroGain.gain.setTargetAtTime(tilt * 0.07, now, 0.2);
+      oceanLow.gain.setTargetAtTime(0.028 + tide * 0.03, now, 1.6);
+      oceanAir.gain.setTargetAtTime(0.01 + wash * 0.016 + tilt * 0.004, now, 1.8);
+      oceanFilter.frequency.setTargetAtTime(640 + tide * 280, now, 1.5);
+
+      const deepNote = 73.42 * Math.pow(2, (touch.x - 0.5) * 0.16);
+      deepA.frequency.setTargetAtTime(deepNote, now, 0.9);
+      deepB.frequency.setTargetAtTime(deepNote * 1.5, now, 1);
+      deepFilter.frequency.setTargetAtTime(360 + touch.y * 80 + tilt * 40, now, 0.8);
+      const deepLevel = 0.015 + touch.active * 0.038 + touch.second * 0.01;
+      deepGain.gain.setTargetAtTime(deepLevel, now, touch.active ? 0.55 : 1.5);
+
+      if (touch.active && !wasActive) {
+        const index = (Math.floor(clamp01(touch.x) * 4) + touches) % 4;
+        touches += 1;
+        phrase = index;
+        playBell(melody[index], 0.055);
+        playHammer();
+      }
+      if (touch.second && !wasSecond) {
+        playBell(melody[(phrase + 2) % 4], 0.032);
+      }
+      wasActive = touch.active;
+      wasSecond = touch.second;
+
+      if (now > nextIdle && now - lastBell > 3) {
+        phrase = (phrase + 1) % 4;
+        playBell(melody[phrase], 0.016);
+        nextIdle = now + 8.5 + (phrase % 3) * 1.4;
+      }
+    }
+
+    function playBell(freq, level) {
+      if (!ctx || !master) return;
+      const now = ctx.currentTime;
+      lastBell = now;
+      const voice = ctx.createGain();
+      voice.gain.setValueAtTime(0.0001, now);
+      voice.gain.exponentialRampToValueAtTime(Math.max(0.008, level), now + 0.18);
+      voice.gain.exponentialRampToValueAtTime(0.0001, now + 4.2);
+      voice.connect(master);
+
+      const fundamental = ctx.createOscillator();
+      const octave = ctx.createOscillator();
+      fundamental.type = 'sine';
+      octave.type = 'sine';
+      fundamental.frequency.value = freq;
+      octave.frequency.value = freq * 2.003;
+      const air = ctx.createGain();
+      air.gain.value = 0.18;
+      fundamental.connect(voice);
+      octave.connect(air);
+      air.connect(voice);
+      fundamental.start(now);
+      octave.start(now);
+      fundamental.stop(now + 4.4);
+      octave.stop(now + 4.4);
+    }
+
+    function playHammer() {
+      if (!ctx || !shore || !deepFilter) return;
+      const now = ctx.currentTime;
+      const hammer = ctx.createBufferSource();
+      hammer.buffer = shore;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.02, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      hammer.connect(gain);
+      gain.connect(deepFilter);
+      hammer.start(now);
+      hammer.stop(now + 0.18);
     }
 
     unlock();
@@ -129,15 +211,23 @@ window.ConcertoAudio = {
   },
 };
 
-function pentatonic(amount) {
-  const scale = [0, 2, 4, 7, 9];
-  const span = scale.length * 2;
-  const step = Math.max(0, Math.min(span - 0.001, amount * span));
-  const index = Math.floor(step);
-  const semitone = scale[index % scale.length] + 12 * Math.floor(index / scale.length);
-  return 196 * Math.pow(2, semitone / 12);
+function makeShore(ctx, seconds) {
+  const length = Math.floor(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let brown = 0;
+  for (let i = 0; i < length; i += 1) {
+    const white = Math.random() * 2 - 1;
+    brown = brown * 0.985 + white * 0.015;
+    data[i] = brown * 4.2;
+  }
+  return buffer;
 }
 
 function lerp(from, to, amount) {
   return from + (to - from) * amount;
+}
+
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
 }
