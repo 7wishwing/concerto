@@ -11,6 +11,7 @@ window.ConcertoLayers = {
 
     const stains = [];
     const open = [];
+    let lastKind = -1;
     const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
     const touch = {
       x: 0.5, y: 0.5, tx: 0.5, ty: 0.5,
@@ -43,32 +44,38 @@ window.ConcertoLayers = {
       const reach = new Float32Array(BINS);
       const target = new Float32Array(BINS);
       const rate = new Float32Array(BINS);
-      const seed = Math.random() * 40;
+      const seed = Math.random() * 80;
+      let kind = Math.floor(Math.random() * 3);
+      if (kind === lastKind) kind = Math.floor(Math.random() * 3);
+      lastKind = kind;
+      const tone = toneOf(kind);
       for (let i = 0; i < BINS; i += 1) {
         const angle = (i / BINS) * Math.PI * 2;
-        const lobe = fbm(noise, Math.cos(angle) * 1.4 + seed, Math.sin(angle) * 1.4);
-        const jag = fbm(noise, Math.cos(angle) * 3.6 + seed, Math.sin(angle) * 3.6 + 4);
-        target[i] = SIZE * 0.42 * (0.22 + lobe * 1.15) * (0.7 + jag * 0.55);
-        rate[i] = 0.18 + fbm(noise, i * 0.17, seed) * 0.82;
-        reach[i] = target[i] * (0.2 + rate[i] * 0.06);
+        const lobe = fbm(noise, Math.cos(angle) * tone.freq + seed, Math.sin(angle) * tone.freq);
+        const jag = fbm(noise, Math.cos(angle) * 4.2 + seed, Math.sin(angle) * 4.2 + 4);
+        target[i] = SIZE * tone.span * (tone.base + lobe * tone.swing) * (1 - tone.jag * 0.25 + jag * tone.jag);
+        rate[i] = tone.pace * (0.35 + fbm(noise, i * 0.2, seed) * 0.9);
+        reach[i] = target[i] * (0.12 + rate[i] * 0.05);
       }
-      smoothBins(target, 4);
-      const lobes = [0, 1, 2].map((index) => {
-        const angle = fbm(noise, seed + index, 1.4) * Math.PI * 2;
-        const dist = 18 + fbm(noise, seed, index + 2) * 34;
-        return {
+      smoothBins(target, tone.smooth);
+      const lobes = [];
+      for (let index = 0; index < tone.lobes; index += 1) {
+        const angle = fbm(noise, seed + index * 1.7, 2.2) * Math.PI * 2;
+        const dist = (index === 0 ? 4 : 16) + fbm(noise, seed, index + 3) * tone.lobeSpread;
+        lobes.push({
           x: Math.cos(angle) * dist,
-          y: Math.sin(angle) * dist,
-          scale: index === 0 ? 1 : 0.42 + fbm(noise, index, seed) * 0.28,
-        };
-      });
+          y: Math.sin(angle) * dist * tone.stretchY,
+          scale: index === 0 ? 1 : 0.38 + fbm(noise, index, seed) * tone.lobeScale,
+        });
+      }
       const stain = {
         x: px,
         y: py,
         reach,
         target,
         rate,
-        amount: 0.42,
+        tone,
+        amount: tone.amount,
         held: link !== false,
         dirty: true,
         canvas: blot,
@@ -76,6 +83,10 @@ window.ConcertoLayers = {
         image: ctx.createImageData(SIZE, SIZE),
         lobes,
         seed,
+        stretchX: tone.stretchX * (0.62 + Math.random() * 0.85),
+        stretchY: tone.stretchY * (0.62 + Math.random() * 0.85),
+        rot: Math.random() * Math.PI,
+        fiberAngle: Math.random() * Math.PI,
       };
       stains.push(stain);
       if (link !== false) open.push(stain);
@@ -84,13 +95,13 @@ window.ConcertoLayers = {
 
     function grow(stain, dt) {
       const hold = stain.held ? 1 : 0.22;
-      if (stain.held) stain.amount = Math.min(1, stain.amount + dt * 0.22);
+      if (stain.held) stain.amount = Math.min(stain.tone.amountMax, stain.amount + dt * 0.18);
       let moved = false;
       for (let i = 0; i < BINS; i += 1) {
         const angle = (i / BINS) * Math.PI * 2;
         const bias = 1 + tilt.x * Math.cos(angle) * 0.9 + tilt.y * Math.sin(angle) * 0.9;
-        const step = stain.rate[i] * (10 + stain.amount * 16) * Math.max(0.2, bias) * hold * dt;
-        const next = stain.reach[i] + (stain.target[i] * (0.72 + stain.amount * 0.38) - stain.reach[i]) * Math.min(0.12, step);
+        const step = stain.rate[i] * (8 + stain.amount * 10) * Math.max(0.2, bias) * hold * dt;
+        const next = stain.reach[i] + (stain.target[i] * (0.78 + stain.amount * 0.28) - stain.reach[i]) * Math.min(0.1, step);
         if (Math.abs(next - stain.reach[i]) > 0.08) moved = true;
         stain.reach[i] = next;
         if (!stain.held) stain.rate[i] *= 0.994;
@@ -110,43 +121,48 @@ window.ConcertoLayers = {
           const idx = (y * SIZE + x) * 4;
           const dx = x - cx;
           const dy = y - cy;
-          if (dx * dx + dy * dy > maxReach * maxReach * 1.15) {
-            data[idx + 3] = 0;
+          if (dx * dx + dy * dy > maxReach * maxReach * 1.35) {
+            data[idx] = 255;
+            data[idx + 1] = 255;
+            data[idx + 2] = 255;
+            data[idx + 3] = 255;
             continue;
           }
 
-          const angle = Math.atan2(dy, dx);
+          const turned = rotate(dx, dy, stain.rot);
+          const sx = turned.x / stain.stretchX;
+          const sy = turned.y / stain.stretchY;
+          const angle = Math.atan2(sy, sx);
           const reach = reachAt(stain, angle);
-          const wx = (sample(noise, x * 0.017 + stain.seed, y * 0.017) - 0.5) * reach * 0.55;
-          const wy = (sample(noise, x * 0.017 + 6, y * 0.017 + stain.seed) - 0.5) * reach * 0.55;
+          const warp = stain.tone.jag * reach * 0.62;
+          const wx = (sample(noise, x * 0.017 + stain.seed, y * 0.017) - 0.5) * warp;
+          const wy = (sample(noise, x * 0.017 + 6, y * 0.017 + stain.seed) - 0.5) * warp;
           let field = -1;
           stain.lobes.forEach((lobe) => {
-            const dist = Math.hypot(dx - lobe.x + wx, dy - lobe.y + wy);
+            const dist = Math.hypot(sx - lobe.x + wx, sy - lobe.y + wy);
             field = Math.max(field, lobe.scale - dist / Math.max(reach, 1));
           });
 
           const pools = sample(noise, x * 0.028 + stain.seed, y * 0.026);
           const veins = ridged(noise, x * 0.07 + stain.seed, y * 0.08);
-          const wet = smooth(0.0, 0.16, field);
+          const wet = smooth(0.0, stain.tone.edge, field);
+          const depth = smooth(stain.tone.core, stain.tone.core + 0.42, field);
           const ridge = ridged(noise, x * 0.11 + 4, y * 0.15 + stain.seed);
-          const fiber = field > -0.08 && field < 0.05 && ridge > 0.93;
+          const along = Math.abs(Math.cos(angle - stain.fiberAngle));
+          const fiber = field > -stain.tone.fiber && field < 0.06 && ridge > 0.9 && along > 0.55;
 
-          const depth = smooth(0.12, 0.62, field);
           let pigment = 0;
           if (wet > 0) {
-            pigment = wet * 0.2 + depth * (0.42 + pools * 0.85);
+            pigment = wet * stain.tone.wash + depth * (stain.tone.body + pools * stain.tone.body);
             pigment *= 0.9 + 0.1 * (1 - veins);
           }
-          if (fiber && ridge > 0.93) pigment = Math.max(pigment, (ridge - 0.93) * 0.9);
-          if (pigment <= 0) {
-            data[idx + 3] = 0;
-            continue;
-          }
-          const alpha = Math.max(0, Math.min(1, pigment * (0.8 + stain.amount * 0.28)));
-          data[idx] = 14;
-          data[idx + 1] = 12;
-          data[idx + 2] = 11;
-          data[idx + 3] = Math.round(alpha * 255);
+          if (fiber) pigment = Math.max(pigment, (ridge - 0.9) * stain.tone.fiber * 4);
+          const darkness = Math.max(0, Math.min(stain.tone.cap, pigment * (0.75 + stain.amount * 0.35)));
+          const paper = Math.round(255 * (1 - darkness));
+          data[idx] = paper;
+          data[idx + 1] = paper;
+          data[idx + 2] = paper;
+          data[idx + 3] = 255;
         }
       }
       stain.ctx.putImageData(stain.image, 0, 0);
@@ -156,11 +172,13 @@ window.ConcertoLayers = {
     function composite() {
       view.fillStyle = '#ffffff';
       view.fillRect(0, 0, width, height);
-      view.filter = 'blur(0.35px)';
+      view.globalCompositeOperation = 'multiply';
       stains.forEach((stain) => {
+        view.filter = `blur(${stain.tone.soft}px)`;
         view.drawImage(stain.canvas, stain.x - SIZE / 2, stain.y - SIZE / 2);
       });
       view.filter = 'none';
+      view.globalCompositeOperation = 'source-over';
     }
 
     function fingers() {
@@ -262,6 +280,94 @@ window.ConcertoLayers = {
     };
   },
 };
+
+function toneOf(kind) {
+  if (kind === 0) {
+    return {
+      name: 'deep',
+      span: 0.24,
+      base: 0.55,
+      swing: 0.55,
+      jag: 0.28,
+      freq: 1.2,
+      pace: 0.85,
+      smooth: 5,
+      lobes: 2,
+      lobeSpread: 22,
+      lobeScale: 0.22,
+      stretchX: 0.9,
+      stretchY: 1.05,
+      amount: 0.7,
+      amountMax: 1,
+      wash: 0.08,
+      body: 0.82,
+      core: 0.08,
+      edge: 0.1,
+      fiber: 0.05,
+      cap: 1,
+      soft: 0.25,
+    };
+  }
+  if (kind === 2) {
+    return {
+      name: 'pale',
+      span: 0.5,
+      base: 0.62,
+      swing: 0.7,
+      jag: 0.22,
+      freq: 1.1,
+      pace: 0.8,
+      smooth: 6,
+      lobes: 2,
+      lobeSpread: 48,
+      lobeScale: 0.35,
+      stretchX: 1.15,
+      stretchY: 0.82,
+      amount: 0.16,
+      amountMax: 0.36,
+      wash: 0.22,
+      body: 0.16,
+      core: 0.48,
+      edge: 0.34,
+      fiber: 0.07,
+      cap: 0.34,
+      soft: 1.1,
+    };
+  }
+  return {
+    name: 'mid',
+    span: 0.36,
+    base: 0.38,
+    swing: 1.05,
+    jag: 0.62,
+    freq: 1.8,
+    pace: 0.95,
+    smooth: 3,
+    lobes: 3,
+    lobeSpread: 40,
+    lobeScale: 0.48,
+    stretchX: 1.2,
+    stretchY: 0.72,
+    amount: 0.4,
+    amountMax: 0.7,
+    wash: 0.16,
+    body: 0.48,
+    core: 0.2,
+    edge: 0.2,
+    fiber: 0.12,
+    cap: 0.72,
+    soft: 0.45,
+  };
+}
+
+function rotate(x, y, angle) {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return {
+    x: x * cos + y * sin,
+    y: -x * sin + y * cos,
+  };
+}
 
 function smoothBins(values, times) {
   const copy = new Float32Array(values.length);
