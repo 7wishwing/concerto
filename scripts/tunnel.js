@@ -73,33 +73,54 @@ async function ensureCloudflared() {
 
 function startTunnel() {
   const binary = target().binary;
-  const child = spawn(binary, ['tunnel', '--url', 'http://127.0.0.1:3000', '--no-autoupdate'], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-  let buffer = '';
+  let child = null;
   let announced = false;
+  let stopped = false;
+  let attempts = 0;
 
-  function takeUrl(chunk) {
-    const text = chunk.toString();
-    if (announced) return;
-    buffer += text;
-    const match = buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
-    if (!match) return;
-    announced = true;
-    fs.writeFileSync(urlFile, match[0]);
-    console.log('');
-    console.log(`노트북   http://localhost:3000`);
-    console.log(`아이폰   ${match[0]}/controller`);
-    console.log('');
+  function launch() {
+    if (stopped) return;
+    attempts += 1;
+    let buffer = '';
+    child = spawn(binary, ['tunnel', '--url', 'http://127.0.0.1:3000', '--no-autoupdate'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    function takeUrl(chunk) {
+      buffer += chunk.toString();
+      if (buffer.length > 20000) buffer = buffer.slice(-10000);
+      if (announced) return;
+      const match = buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+      if (!match) return;
+      announced = true;
+      fs.writeFileSync(urlFile, match[0]);
+      console.log('');
+      console.log('노트북   http://localhost:3000');
+      console.log(`아이폰   ${match[0]}/controller`);
+      console.log('');
+    }
+
+    child.stdout.on('data', takeUrl);
+    child.stderr.on('data', takeUrl);
+    child.on('exit', (code) => {
+      if (announced || stopped) return;
+      if (buffer.trim()) console.error(buffer.trim());
+      console.error(`공개 주소 연결이 끝났습니다. (${code})`);
+      if (attempts < 8) {
+        console.error('다시 연결합니다');
+        const delay = buffer.includes('429') ? 8000 : 2000;
+        setTimeout(launch, delay);
+      }
+    });
   }
 
-  child.stdout.on('data', takeUrl);
-  child.stderr.on('data', takeUrl);
-  child.on('exit', (code) => {
-    if (!announced) console.error(`공개 주소 연결이 끝났습니다. (${code})`);
-  });
-  return child;
+  launch();
+  return {
+    kill() {
+      stopped = true;
+      if (child) child.kill();
+    },
+  };
 }
 
 module.exports = { ensureCloudflared, startTunnel };

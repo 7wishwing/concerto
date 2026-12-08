@@ -1,15 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1400">
   <defs>
-    <filter id="wash" x="-20%" y="-30%" width="140%" height="160%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.008" numOctaves="4" seed="11" result="noise" />
-      <feDisplacementMap in="SourceGraphic" in2="noise" scale="34" xChannelSelector="R" yChannelSelector="G" />
+    <filter id="bleed" x="-35%" y="-35%" width="170%" height="170%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.018" numOctaves="4" seed="3" result="noise" />
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="26" />
       <feGaussianBlur stdDeviation="0.7" />
     </filter>
   </defs>
-  <g filter="url(#wash)" fill="#241e18">
-    <ellipse cx="450" cy="270" rx="340" ry="70" opacity="0.78" />
-    <ellipse cx="300" cy="240" rx="120" ry="46" opacity="0.4" />
-    <ellipse cx="620" cy="310" rx="160" ry="36" opacity="0.32" />
-    <ellipse cx="470" cy="330" rx="80" ry="24" opacity="0.55" />
+  <g filter="url(#bleed)">
+    <g fill="#6d6a66" opacity="0.45">
+      <circle cx="390" cy="430" r="150" />
+      <circle cx="470" cy="520" r="120" />
+      <circle cx="330" cy="560" r="100" />
+      <circle cx="520" cy="390" r="70" />
+    </g>
+    <g fill="#1a1a1a">
+      <circle cx="400" cy="450" r="78" opacity="0.95" />
+      <circle cx="470" cy="500" r="64" opacity="0.9" />
+      <circle cx="350" cy="530" r="58" opacity="0.88" />
+      <circle cx="430" cy="390" r="46" opacity="0.82" />
+      <circle cx="510" cy="430" r="34" opacity="0.75" />
+      <circle cx="300" cy="470" r="28" opacity="0.7" />
+      <circle cx="540" cy="560" r="22" opacity="0.66" />
+    </g>
+    <g fill="#111">
+      <circle cx="250" cy="360" r="7" />
+      <circle cx="590" cy="340" r="5" />
+      <circle cx="610" cy="490" r="9" />
+      <circle cx="240" cy="620" r="6" />
+      <circle cx="640" cy="600" r="4" />
+      <circle cx="200" cy="500" r="3" />
+      <circle cx="680" cy="420" r="5" />
+      <circle cx="360" cy="280" r="4" />
+      <circle cx="500" cy="680" r="8" />
+      <circle cx="430" cy="700" r="3" />
+    </g>
   </g>
 </svg>

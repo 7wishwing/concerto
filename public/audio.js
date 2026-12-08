@@ -1,6 +1,16 @@
 window.ConcertoAudio = {
   create() {
-    const touch = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, active: 0, speed: 0 };
+    const touch = {
+      x: 0.5,
+      y: 0.5,
+      tx: 0.5,
+      ty: 0.5,
+      y2: 0.5,
+      ty2: 0.5,
+      active: 0,
+      second: 0,
+      speed: 0,
+    };
     const gyro = { x: 0, y: 0, tx: 0, ty: 0 };
     let ctx = null;
     let touchGain = null;
@@ -76,6 +86,8 @@ window.ConcertoAudio = {
       touch.tx = sample.x;
       touch.ty = sample.y;
       touch.active = sample.active ? 1 : 0;
+      touch.second = sample.active2 && Number.isFinite(sample.y2) ? 1 : 0;
+      if (touch.second) touch.ty2 = sample.y2;
     }
 
     function setGyro(sample) {
@@ -90,6 +102,7 @@ window.ConcertoAudio = {
       touch.x = lerp(touch.x, touch.tx, 0.22);
       touch.y = lerp(touch.y, touch.ty, 0.22);
       const instant = Math.min(1, Math.hypot(touch.x - previousX, touch.y - previousY) * 8);
+      touch.y2 = lerp(touch.y2, touch.ty2, 0.22);
       touch.speed = lerp(touch.speed, touch.active ? instant : 0, 0.18);
       gyro.x = lerp(gyro.x, gyro.tx, 0.06);
       gyro.y = lerp(gyro.y, gyro.ty, 0.06);
@@ -98,8 +111,9 @@ window.ConcertoAudio = {
       const now = ctx.currentTime;
       const note = pentatonic(touch.x);
       tone.frequency.setTargetAtTime(note, now, 0.08);
-      touch.filter.frequency.setTargetAtTime(240 + (1 - touch.y) * 1800, now, 0.08);
-      const touchLevel = touch.active ? 0.025 + touch.speed * 0.14 : 0;
+      const brightness = touch.second ? touch.y2 : touch.y;
+      touch.filter.frequency.setTargetAtTime(240 + (1 - brightness) * 1800, now, 0.08);
+      const touchLevel = touch.active ? 0.025 + touch.speed * 0.14 + touch.second * 0.02 : 0;
       touchGain.gain.setTargetAtTime(touchLevel, now, touch.active ? 0.05 : 0.18);
 
       const bend = Math.pow(2, gyro.x * 0.45);

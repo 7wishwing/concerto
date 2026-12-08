@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#100e0c" />
     <meta name="color-scheme" content="dark" />
     <title>CONCERTO — 컨트롤러</title>
-    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/style.css?v=pad" />
   </head>
   <body class="screen-controller">
     <main class="pad">
@@ -32,20 +32,11 @@
       </section>
 
       <section id="controls" class="controls play-screen" hidden>
-        <p id="connected-code" class="connected-code"></p>
-        <button id="button-a" class="a-button" type="button">A</button>
-        <p class="hint">A를 누르면 게임 화면에 전달됩니다.</p>
-
-        <div class="sensor-box">
-          <label class="label" for="sensitivity">민감도 <span id="sensitivity-value">2</span></label>
-          <input id="sensitivity" class="sensitivity" type="range" min="1" max="5" step="1" value="2" />
-          <button id="sensor-button" class="join-button" type="button">기울기 센서 켜기</button>
-          <button id="recenter-button" class="text-button" type="button" hidden>가운데로</button>
-          <p id="sensor-message" class="hint" role="status"></p>
-        </div>
+        <div id="ink-bloom" class="ink-bloom"></div>
+        <div id="ink-bloom-b" class="ink-bloom"></div>
       </section>
     </main>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="/controller.js"></script>
+    <script src="/controller.js?v=two"></script>
   </body>
 </html>

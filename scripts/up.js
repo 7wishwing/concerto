@@ -1,10 +1,12 @@
 const { spawn } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 const { ensureCloudflared, startTunnel } = require('./tunnel');
 
 const root = path.join(__dirname, '..');
 
 async function main() {
+  fs.rmSync(path.join(root, '.tunnel-url'), { force: true });
   await ensureCloudflared();
   const server = spawn(process.execPath, ['server.js'], {
     cwd: root,

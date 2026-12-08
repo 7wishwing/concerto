@@ -5,26 +5,35 @@ const form = document.getElementById('join-form');
 const codeInput = document.getElementById('code');
 const messageEl = document.getElementById('join-message');
 const controls = document.getElementById('controls');
-const connectedCode = document.getElementById('connected-code');
-const buttonA = document.getElementById('button-a');
 
 let joined = false;
 let drawing = false;
 
-form.addEventListener('submit', (event) => {
-  event.preventDefault();
+const presetCode = new URLSearchParams(location.search).get('code') || '';
+let autoJoinPending = /^\d{4}$/.test(presetCode);
+if (autoJoinPending) codeInput.value = presetCode;
+
+function sendJoin() {
   const code = codeInput.value.trim();
   messageEl.textContent = '연결하는 중';
   socket.emit('join-room', { code });
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  grantFromGesture();
+  autoJoinPending = false;
+  sendJoin();
 });
 
-buttonA.addEventListener('click', () => {
-  if (!joined) return;
-  socket.emit('input', { name: 'A' });
-  buttonA.classList.remove('pressed');
-  void buttonA.offsetWidth;
-  buttonA.classList.add('pressed');
-});
+function maybeAutoJoin() {
+  if (!autoJoinPending || joined) return;
+  autoJoinPending = false;
+  sendJoin();
+}
+
+socket.on('connect', maybeAutoJoin);
+if (socket.connected) maybeAutoJoin();
 
 socket.on('join-result', (result) => {
   if (!result.ok) {
@@ -37,7 +46,8 @@ socket.on('join-result', (result) => {
   joinScreen.hidden = true;
   form.hidden = true;
   controls.hidden = false;
-  connectedCode.textContent = `방 ${result.code}에 연결됨`;
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff');
+  prepareGyro();
 });
 
 socket.on('room-closed', () => {
@@ -52,97 +62,69 @@ socket.on('disconnect', () => {
 function showJoin(message) {
   joined = false;
   drawing = false;
+  clearFingers();
   controls.hidden = true;
   joinScreen.hidden = false;
   form.hidden = false;
   messageEl.textContent = message;
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', '#100e0c');
 }
 
-const sensitivityInput = document.getElementById('sensitivity');
-const sensitivityValue = document.getElementById('sensitivity-value');
-const sensorButton = document.getElementById('sensor-button');
-const recenterButton = document.getElementById('recenter-button');
-const sensorMessage = document.getElementById('sensor-message');
+const bloom = document.getElementById('ink-bloom');
+const bloom2 = document.getElementById('ink-bloom-b');
 
-let httpsPort = null;
 let sensorListening = false;
-let sensorReceived = false;
 let sensorBase = null;
 let lastOrientation = null;
 let pendingOrientation = null;
 let orientationTimer = 0;
 
-fetch('/api/info')
-  .then((response) => response.json())
-  .then((info) => {
-    httpsPort = info.httpsPort;
-  })
-  .catch(() => {
-    httpsPort = null;
-  });
+let sensorRequest = null;
 
-sensitivityInput.addEventListener('input', () => {
-  sensitivityValue.textContent = sensitivityInput.value;
-});
+function needsGyroPermission() {
+  return typeof DeviceOrientationEvent !== 'undefined'
+    && typeof DeviceOrientationEvent.requestPermission === 'function';
+}
 
-sensorButton.addEventListener('click', async () => {
-  if (!window.isSecureContext) {
-    const port = httpsPort || 3443;
-    sensorMessage.textContent = `기울기 센서는 보안 연결에서만 사용할 수 있습니다. https://${location.hostname}:${port}/controller 로 열어 주세요.`;
-    return;
-  }
-
-  if (typeof DeviceOrientationEvent === 'undefined') {
-    sensorMessage.textContent = '이 브라우저는 기울기 센서를 지원하지 않습니다. Safari 또는 Chrome으로 열어 주세요.';
-    return;
-  }
-
-  try {
-    const permission = await requestSensorPermission();
-    if (permission !== 'granted') {
-      sensorMessage.textContent = '센서 권한이 거부되었습니다. 브라우저 설정에서 동작 및 방향 접근을 허용한 뒤 다시 눌러 주세요.';
-      return;
-    }
-  } catch (error) {
-    sensorMessage.textContent = '센서 권한을 요청하지 못했습니다. iPhone은 Safari에서 https 주소로 열어 주세요.';
-    return;
-  }
-
+function prepareGyro() {
+  if (sensorListening) return;
+  if (!window.isSecureContext || typeof DeviceOrientationEvent === 'undefined') return;
+  if (needsGyroPermission()) return;
   startOrientation();
-});
+}
 
-recenterButton.addEventListener('click', () => {
-  sensorBase = null;
-  lastOrientation = { x: 0, y: 0 };
-  pendingOrientation = { x: 0, y: 0 };
-  if (joined) socket.emit('orientation', { x: 0, y: 0 });
-  sensorMessage.textContent = '지금 기울기를 가운데로 맞췄습니다.';
-});
+function grantFromGesture() {
+  if (sensorListening || sensorRequest || !needsGyroPermission()) return;
+  let request;
+  try {
+    request = DeviceOrientationEvent.requestPermission();
+  } catch (error) {
+    return;
+  }
+  sensorRequest = Promise.resolve(request)
+    .then((permission) => {
+      sensorRequest = null;
+      if (permission === 'granted') startOrientation();
+    })
+    .catch(() => {
+      sensorRequest = null;
+    });
+}
+
+prepareGyro();
 
 function startOrientation() {
   if (sensorListening) return;
   sensorListening = true;
   window.addEventListener('deviceorientation', onOrientation);
-  sensorButton.hidden = true;
-  recenterButton.hidden = false;
-  sensorMessage.textContent = '센서를 확인하는 중';
-  window.setTimeout(() => {
-    if (!sensorReceived) {
-      sensorMessage.textContent = '센서 신호를 받지 못했습니다. 스마트폰의 Safari 또는 Chrome에서 https 주소로 열어 주세요.';
-    }
-  }, 2500);
 }
 
 function onOrientation(event) {
   if (event.beta == null || event.gamma == null) return;
 
   if (!sensorBase) sensorBase = { beta: event.beta, gamma: event.gamma };
-  if (!sensorReceived) {
-    sensorReceived = true;
-    sensorMessage.textContent = '좌우는 원의 좌우, 앞뒤는 원의 위아래입니다.';
-  }
 
-  const limit = 40 / Number(sensitivityInput.value || 2);
+  const limit = 40;
   const x = clamp(round3((event.gamma - sensorBase.gamma) / limit));
   const y = clamp(round3((event.beta - sensorBase.beta) / limit));
   pendingOrientation = { x, y };
@@ -152,23 +134,11 @@ function onOrientation(event) {
     orientationTimer = 0;
     const next = pendingOrientation;
     if (!next || !joined) return;
+    hapticFromGyro(next);
     if (lastOrientation && lastOrientation.x === next.x && lastOrientation.y === next.y) return;
     lastOrientation = next;
     socket.emit('orientation', next);
   }, 50);
-}
-
-async function requestSensorPermission() {
-  const requests = [];
-  if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-    requests.push(DeviceOrientationEvent.requestPermission());
-  }
-  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-    requests.push(DeviceMotionEvent.requestPermission());
-  }
-  if (requests.length === 0) return 'granted';
-  const results = await Promise.all(requests);
-  return results.every((result) => result === 'granted') ? 'granted' : 'denied';
 }
 
 function clamp(value) {
@@ -180,36 +150,94 @@ function round3(value) {
 }
 
 const pad = document.querySelector('.pad');
-let pendingTouch = null;
+const fingers = new Map();
+const fingerBlooms = new Map();
 let touchTimer = 0;
 let lastHapticAt = 0;
+let lastTouch = { x: 0.5, y: 0.5, x2: 0.5, y2: 0.5 };
+
+pad.addEventListener('touchend', () => grantFromGesture());
+pad.addEventListener('click', () => grantFromGesture());
 
 pad.addEventListener('pointerdown', (event) => {
   if (event.target.closest('button, input, label')) return;
+  if (fingers.has(event.pointerId) || fingers.size >= 2) return;
+  fingers.set(event.pointerId, pointFrom(event));
+  const mark = fingers.size === 1 ? bloom : bloom2;
+  fingerBlooms.set(event.pointerId, mark);
+  try {
+    pad.setPointerCapture(event.pointerId);
+  } catch (error) {
+    // 합성 이벤트에는 포인터를 붙잡을 수 없다.
+  }
   drawing = true;
-  pad.setPointerCapture(event.pointerId);
-  hapticTap();
-  queueTouch(event, 1, true);
+  if (fingers.size === 1) hapticTap();
+  showMark(mark, fingers.get(event.pointerId), true);
+  queueTouch(true);
 });
 
 pad.addEventListener('pointermove', (event) => {
-  if (!drawing) return;
-  queueTouch(event, 1, false);
+  if (!fingers.has(event.pointerId)) return;
+  const point = pointFrom(event);
+  fingers.set(event.pointerId, point);
+  showMark(fingerBlooms.get(event.pointerId), point, false);
+  queueTouch(false);
 });
 
-pad.addEventListener('pointerup', (event) => endDraw(event));
-pad.addEventListener('pointercancel', (event) => endDraw(event));
+pad.addEventListener('pointerup', (event) => releaseFinger(event.pointerId));
+pad.addEventListener('pointercancel', (event) => releaseFinger(event.pointerId));
 
-function endDraw(event) {
-  if (!drawing) return;
-  drawing = false;
-  queueTouch(event, 0, true);
+function pointFrom(event) {
+  return {
+    x: round3(clamp01(event.clientX / window.innerWidth)),
+    y: round3(clamp01(event.clientY / window.innerHeight)),
+    clientX: event.clientX,
+    clientY: event.clientY,
+  };
 }
 
-function queueTouch(event, active, immediate) {
-  const x = clamp01(event.clientX / window.innerWidth);
-  const y = clamp01(event.clientY / window.innerHeight);
-  pendingTouch = { x: round3(x), y: round3(y), active };
+function releaseFinger(id) {
+  if (!fingers.has(id)) return;
+  fingers.delete(id);
+  releaseBloom(fingerBlooms.get(id));
+  fingerBlooms.delete(id);
+  drawing = fingers.size > 0;
+  queueTouch(true);
+}
+
+function clearFingers() {
+  fingers.clear();
+  fingerBlooms.clear();
+  releaseBloom(bloom);
+  releaseBloom(bloom2);
+}
+
+function releaseBloom(mark) {
+  if (!mark) return;
+  mark.classList.remove('live');
+}
+
+function showMark(mark, point, grow) {
+  if (!mark || !point) return;
+  mark.style.left = `${point.clientX}px`;
+  mark.style.top = `${point.clientY}px`;
+  if (!grow || mark.classList.contains('live')) return;
+  void mark.offsetWidth;
+  mark.classList.add('live');
+}
+
+function queueTouch(immediate) {
+  const points = [...fingers.values()];
+  const first = points[0];
+  const second = points[1];
+  if (first) {
+    lastTouch.x = first.x;
+    lastTouch.y = first.y;
+  }
+  if (second) {
+    lastTouch.x2 = second.x;
+    lastTouch.y2 = second.y;
+  }
   if (immediate) {
     flushTouch();
     return;
@@ -222,8 +250,17 @@ function queueTouch(event, active, immediate) {
 }
 
 function flushTouch() {
-  if (!pendingTouch || !joined) return;
-  socket.emit('touch', pendingTouch);
+  if (!joined) return;
+  const points = [...fingers.values()];
+  const second = points[1];
+  socket.emit('touch', {
+    x: lastTouch.x,
+    y: lastTouch.y,
+    active: points[0] ? 1 : 0,
+    x2: second ? second.x : lastTouch.x2,
+    y2: second ? second.y : lastTouch.y2,
+    active2: second ? 1 : 0,
+  });
 }
 
 function clamp01(value) {
@@ -231,12 +268,23 @@ function clamp01(value) {
 }
 
 function hapticTap() {
+  pulseVibration(10, 160);
+}
+
+function hapticFromGyro(sample) {
+  const tilt = Math.min(1, Math.hypot(sample.x, sample.y));
+  if (tilt < 0.15) return;
+  const gap = Math.round(180 - tilt * 80);
+  pulseVibration(Math.round(12 + tilt * 28), gap);
+}
+
+function pulseVibration(ms, gap) {
   if (typeof navigator.vibrate !== 'function') return;
   const now = performance.now();
-  if (now - lastHapticAt < 160) return;
+  if (now - lastHapticAt < gap) return;
   lastHapticAt = now;
   try {
-    navigator.vibrate(10);
+    navigator.vibrate(ms);
   } catch (error) {
     lastHapticAt = 0;
   }

@@ -1,10 +1,10 @@
 window.ConcertoLayers = {
   create(field) {
     const sources = [
-      { src: '/images/ink-1.svg', size: '72vmin' },
-      { src: '/images/ink-2.svg', size: '84vmin' },
-      { src: '/images/ink-3.svg', size: '54vmin' },
-      { src: '/images/ink-4.svg', size: '68vmin' },
+      { src: '/images/ink-1.svg?v=spread', size: '128vmin' },
+      { src: '/images/ink-2.svg?v=spread', size: '86vmin' },
+      { src: '/images/ink-3.svg?v=spread', size: '74vmin' },
+      { src: '/images/ink-4.svg?v=spread', size: '110vmin' },
     ];
 
     const layers = sources.map((source, index) => {
@@ -31,7 +31,19 @@ window.ConcertoLayers = {
       };
     });
 
-    const touch = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, active: 0, speed: 0 };
+    const touch = {
+      x: 0.5,
+      y: 0.5,
+      tx: 0.5,
+      ty: 0.5,
+      x2: 0.5,
+      y2: 0.5,
+      tx2: 0.5,
+      ty2: 0.5,
+      active: 0,
+      second: 0,
+      speed: 0,
+    };
     const gyro = { x: 0, y: 0, tx: 0, ty: 0 };
     let pulse = 0;
 
@@ -40,6 +52,12 @@ window.ConcertoLayers = {
       touch.tx = sample.x;
       touch.ty = sample.y;
       touch.active = sample.active ? 1 : 0;
+      const second = sample.active2 && Number.isFinite(sample.x2) && Number.isFinite(sample.y2);
+      touch.second = second ? 1 : 0;
+      if (second) {
+        touch.tx2 = sample.x2;
+        touch.ty2 = sample.y2;
+      }
     }
 
     function setGyro(sample) {
@@ -53,6 +71,8 @@ window.ConcertoLayers = {
       const previousY = touch.y;
       touch.x = lerp(touch.x, touch.tx, 0.18);
       touch.y = lerp(touch.y, touch.ty, 0.18);
+      touch.x2 = lerp(touch.x2, touch.tx2, 0.18);
+      touch.y2 = lerp(touch.y2, touch.ty2, 0.18);
       const instant = Math.min(1, Math.hypot(touch.x - previousX, touch.y - previousY) * 7);
       touch.speed = lerp(touch.speed, touch.active ? instant : 0, 0.15);
 
@@ -62,35 +82,40 @@ window.ConcertoLayers = {
 
       const dx = touch.x - 0.5;
       const dy = touch.y - 0.5;
+      const dx2 = touch.second ? touch.x2 - 0.5 : -dx;
+      const dy2 = touch.second ? touch.y2 - 0.5 : -dy;
       const tilt = Math.min(1, Math.hypot(gyro.x, gyro.y));
+      const spread = Math.sin(now / 1400) * 0.04
+        + (touch.active ? 0.18 + touch.speed * 0.34 : 0.03)
+        + touch.second * 0.1;
 
       aim(layers[0], {
-        x: gyro.x * 16,
-        y: gyro.y * 12 + Math.sin(now / 3200) * 1.2,
-        scale: 1.05 + Math.abs(gyro.y) * 0.28 + pulse * 0.08,
-        rot: gyro.x * 7,
-        opacity: 0.62 + tilt * 0.2,
+        x: Math.sin(now / 4200) * 3 + gyro.x * 6,
+        y: Math.cos(now / 5100) * 2 + gyro.y * 4,
+        scale: 1.02 + spread * 0.35,
+        rot: Math.sin(now / 8000) * 1.5,
+        opacity: 0.92,
       });
       aim(layers[1], {
-        x: dx * 48,
-        y: dy * 34,
-        scale: 0.92 + touch.speed * 0.55 + pulse * 0.12,
-        rot: dx * 16 + gyro.y * 4,
-        opacity: touch.active ? 0.88 : 0.42,
+        x: dx * 42 + Math.sin(now / 2600) * 2,
+        y: dy * 30 + Math.cos(now / 3000) * 2,
+        scale: 0.82 + spread * 1.15 + pulse * 0.08,
+        rot: dx * 10 + gyro.y * 3,
+        opacity: touch.active ? 0.94 : 0.72,
       });
       aim(layers[2], {
-        x: -dx * 30 + gyro.x * 8,
-        y: -dy * 22 + gyro.y * 6,
-        scale: 0.84 + tilt * 0.46,
-        rot: -gyro.x * 18 + dy * 20,
-        opacity: 0.4 + touch.speed * 0.45,
+        x: dx2 * 36 + gyro.x * 8,
+        y: dy2 * 26 + gyro.y * 6,
+        scale: 0.78 + spread * 1.35 + tilt * 0.12,
+        rot: -gyro.x * 12 + dy2 * 8,
+        opacity: 0.55 + touch.speed * 0.35 + touch.second * 0.2,
       });
       aim(layers[3], {
-        x: Math.sin(now / 1900) * 8 + gyro.x * 20,
-        y: Math.cos(now / 2300) * 6 + gyro.y * 14,
-        scale: 0.78 + touch.speed * 0.35 + tilt * 0.25,
-        rot: gyro.x * 26 + dx * 22 + Math.sin(now / 1400) * 6,
-        opacity: 0.34 + Math.max(touch.speed, tilt) * 0.5 + pulse * 0.2,
+        x: Math.sin(now / 1800) * 10 + gyro.x * 16 + dx * 8,
+        y: Math.cos(now / 2100) * 8 + gyro.y * 12,
+        scale: 0.9 + spread * 1.6,
+        rot: Math.sin(now / 1600) * 8 + gyro.x * 10,
+        opacity: 0.45 + spread * 0.8,
       });
 
       layers.forEach((layer) => {

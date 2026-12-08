@@ -35,14 +35,18 @@ app.get('/api/info', (_req, res) => {
   });
 });
 
-app.get('/api/qr', async (_req, res) => {
+app.get('/api/qr', async (req, res) => {
   const base = readPublicBase();
   if (!base) {
     res.status(404).end();
     return;
   }
-  const png = await QRCode.toBuffer(`${base}/controller`, {
-    width: 180,
+  const code = String(req.query.code || '');
+  const target = /^\d{4}$/.test(code)
+    ? `${base}/controller?code=${code}`
+    : `${base}/controller`;
+  const png = await QRCode.toBuffer(target, {
+    width: 280,
     margin: 1,
   });
   res.type('png').send(png);
@@ -131,11 +135,19 @@ io.on('connection', (socket) => {
     const y = clamp01(payload && payload.y);
     if (x === null || y === null) return;
 
-    io.to(room.hostId).emit('touch', {
+    const touch = {
       x,
       y,
       active: payload.active ? 1 : 0,
-    });
+    };
+    const x2 = clamp01(payload && payload.x2);
+    const y2 = clamp01(payload && payload.y2);
+    if (x2 !== null && y2 !== null) {
+      touch.x2 = x2;
+      touch.y2 = y2;
+      touch.active2 = payload.active2 ? 1 : 0;
+    }
+    io.to(room.hostId).emit('touch', touch);
   });
 
   socket.on('disconnect', () => {

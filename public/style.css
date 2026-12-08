@@ -20,7 +20,7 @@ html {
 }
 
 html.paper {
-  background-color: #e6dece;
+  background-color: #ffffff;
   color-scheme: light;
 }
 
@@ -312,8 +312,8 @@ body {
 }
 
 html.paper body {
-  background-color: #e6dece;
-  background-image: radial-gradient(ellipse at 50% 35%, #f6f1e6, #d8d0c2 76%);
+  background-color: #ffffff;
+  background-image: none;
   color: #241c16;
 }
 
@@ -328,7 +328,7 @@ html.paper body {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(ellipse at center, transparent 42%, rgba(78, 58, 36, 0.16) 100%);
+  background: none;
 }
 
 .ink {
@@ -384,10 +384,10 @@ html.paper body {
 
 .quiet-qr {
   display: block;
-  width: 112px;
-  height: 112px;
+  width: 180px;
+  height: 180px;
   margin: 10px 0 6px;
-  background: #f6f1e6;
+  background: #ffffff;
 }
 
 .play-screen {
@@ -395,11 +395,38 @@ html.paper body {
   inset: 0;
   z-index: 1;
   width: 100%;
+  max-width: none;
   min-height: 100vh;
   min-height: 100dvh;
-  justify-content: flex-end;
-  padding: 28px 20px calc(32px + env(safe-area-inset-bottom));
-  background:
-    radial-gradient(ellipse at 50% -10%, rgba(231, 162, 58, 0.18), transparent 42%),
-    #100e0c;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  background: #ffffff;
+  color: #1c1b19;
+  overflow: hidden;
+}
+
+.ink-bloom {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24vmin;
+  height: 24vmin;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    #080808 0%,
+    rgba(8, 8, 8, 0.92) 46%,
+    rgba(8, 8, 8, 0.28) 72%,
+    rgba(8, 8, 8, 0) 80%
+  );
+  transform: translate(-50%, -50%) scale(0.35);
+  opacity: 0;
+  transition: opacity 0.35s ease, transform 0.45s ease;
+}
+
+.ink-bloom.live {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
 }

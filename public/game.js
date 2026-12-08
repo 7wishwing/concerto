@@ -25,6 +25,7 @@ socket.on('connect', () => {
 socket.on('room-created', ({ code }) => {
   codeEl.textContent = code;
   setStatus('컨트롤러를 기다리는 중', 'waiting');
+  showPhoneLink();
 });
 
 socket.on('controller-joined', () => {
@@ -56,17 +57,44 @@ socket.on('disconnect', () => {
 });
 
 const phoneQrEl = document.getElementById('phone-qr');
+let publicBase = '';
 
-fetch('/api/info')
-  .then((response) => response.json())
-  .then((info) => {
-    if (info.publicBase) {
-      const url = `${info.publicBase}/controller`;
-      phoneUrlEl.textContent = url;
-      phoneQrEl.src = `/api/qr?for=${encodeURIComponent(info.publicBase)}`;
-      phoneQrEl.hidden = false;
-      return;
-    }
+function showPhoneLink() {
+  if (!publicBase) return;
+  const code = (codeEl.textContent || '').trim();
+  const hasCode = /^\d{4}$/.test(code);
+  const url = hasCode ? `${publicBase}/controller?code=${code}` : `${publicBase}/controller`;
+  phoneUrlEl.textContent = url;
+  phoneQrEl.src = `/api/qr?code=${hasCode ? code : ''}`;
+  phoneQrEl.alt = '아이폰 카메라로 스캔하면 컨트롤러가 연결됩니다';
+  phoneQrEl.hidden = false;
+}
+
+let phoneLinkTries = 0;
+
+function loadPhoneLink() {
+  fetch('/api/info')
+    .then((response) => response.json())
+    .then((info) => {
+      if (info.publicBase) {
+        publicBase = info.publicBase;
+        showPhoneLink();
+        return;
+      }
+      phoneLinkTries += 1;
+      if (phoneLinkTries < 30) {
+        phoneUrlEl.textContent = '아이폰 주소를 만드는 중';
+        setTimeout(loadPhoneLink, 1000);
+        return;
+      }
+      showLanLink(info);
+    })
+    .catch(() => {
+      phoneUrlEl.textContent = '';
+    });
+}
+
+function showLanLink(info) {
     if (!info.addresses || info.addresses.length === 0) {
       phoneUrlEl.textContent = '스마트폰 주소는 노트북이 Wi-Fi에 연결되면 터미널에 표시됩니다.';
       return;
@@ -82,10 +110,9 @@ fetch('/api/info')
     phoneUrlEl.textContent = secure
       ? `${links}\n처음에는 인증서 경고가 나옵니다. 고급에서 계속 이동하면 기울기 센서를 쓸 수 있습니다.`
       : links;
-  })
-  .catch(() => {
-    phoneUrlEl.textContent = '';
-  });
+}
+
+loadPhoneLink();
 
 function frame(now) {
   layers.step(now);

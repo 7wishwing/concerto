@@ -2,8 +2,7 @@ const { ensureCloudflared, startTunnel } = require('./tunnel');
 
 ensureCloudflared()
   .then(() => {
-    const tunnel = startTunnel();
-    tunnel.on('exit', (code) => process.exit(code || 0));
+    startTunnel();
   })
   .catch((error) => {
     console.error(error.message);
