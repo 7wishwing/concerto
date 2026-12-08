@@ -6,6 +6,9 @@ const phoneUrlEl = document.getElementById('phone-url');
 const field = document.getElementById('field');
 const layers = window.ConcertoLayers.create(field);
 const audio = window.ConcertoAudio.create();
+audio.onNote((index, level) => {
+  layers.note(index, level >= 0.04 ? 1 : 0.35);
+});
 
 function wakeAudio() {
   audio.unlock();

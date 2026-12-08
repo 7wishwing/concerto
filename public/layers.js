@@ -1,10 +1,12 @@
 window.ConcertoLayers = {
   create(field) {
     const sources = [
-      { src: '/images/ink-light.svg?v=tones', size: '88vmin' },
-      { src: '/images/ink-mid.svg?v=tones', size: '88vmin' },
-      { src: '/images/ink-dark.svg?v=tones', size: '88vmin' },
+      { src: '/images/tone-light.png?v=match', note: 3 },
+      { src: '/images/tone-mid.png?v=match', note: 2 },
+      { src: '/images/tone-dark.png?v=match', note: 1 },
+      { src: '/images/tone-deep.png?v=match', note: 0 },
     ];
+    const energy = [0, 0, 0, 0];
 
     const layers = sources.map((source, index) => {
       const el = document.createElement('img');
@@ -12,10 +14,12 @@ window.ConcertoLayers = {
       el.src = source.src;
       el.alt = '';
       el.draggable = false;
-      el.style.width = source.size;
+      el.style.height = '94vmin';
+      el.style.width = 'auto';
       el.style.zIndex = String(index + 1);
       field.appendChild(el);
       return {
+        note: source.note,
         el,
         x: 0,
         y: 0,
@@ -105,48 +109,25 @@ window.ConcertoLayers = {
       gyro.y = lerp(gyro.y, gyro.ty, 0.08);
       pulse *= 0.94;
 
-      const dx = touch.x - 0.5;
-      const dy = touch.y - 0.5;
-      const dx2 = touch.second ? touch.x2 - 0.5 : -dx;
-      const dy2 = touch.second ? touch.y2 - 0.5 : -dy;
-      const dx3 = touch.third ? touch.x3 - 0.5 : 0;
-      const dy3 = touch.third ? touch.y3 - 0.5 : 0;
-      const dx4 = touch.fourth ? touch.x4 - 0.5 : 0;
-      const dy4 = touch.fourth ? touch.y4 - 0.5 : 0;
-      const tilt = Math.min(1, Math.hypot(gyro.x, gyro.y));
-      const spread = Math.sin(now / 2400) * 0.03
-        + (touch.active ? 0.08 + touch.speed * 0.12 : 0.01)
-        + touch.third * 0.04
-        + touch.fourth * 0.03;
-      const shiftX = Math.sin(now / 7000) * 1.2 + dx * 8 + gyro.x * 3;
-      const shiftY = Math.cos(now / 8200) * 1 + dy * 6 + gyro.y * 2;
+      const driftX = Math.sin(now / 9000) * 1.5 + (touch.x - 0.5) * 6 + gyro.x * 2;
+      const driftY = Math.cos(now / 11000) * 1.1 + (touch.y - 0.5) * 4.5 + gyro.y * 1.5;
 
-      aim(layers[0], {
-        x: shiftX + dx3 * 3,
-        y: shiftY + dy3 * 2,
-        scale: 1.04 + spread * 1.8,
-        rot: 0,
-        opacity: 1,
-      });
-      aim(layers[1], {
-        x: shiftX * 0.72 + dx2 * 4,
-        y: shiftY * 0.72 + dy2 * 3,
-        scale: 1 + spread * 0.9 + pulse * 0.03,
-        rot: gyro.y * 1.5,
-        opacity: 1,
-      });
-      aim(layers[2], {
-        x: shiftX * 0.4 + dx4 * 2,
-        y: shiftY * 0.4 + dy4 * 1.5,
-        scale: 0.98 + spread * 0.25 + tilt * 0.02 + touch.fourth * 0.03,
-        rot: 0,
-        opacity: 1,
+      layers.forEach((layer) => {
+        const bloom = energy[layer.note];
+        aim(layer, {
+          x: driftX,
+          y: driftY,
+          scale: 1 + bloom * 0.12,
+          rot: 0,
+          opacity: 1,
+        });
+        energy[layer.note] *= 0.993;
       });
 
       layers.forEach((layer) => {
         layer.x = lerp(layer.x, layer.tx, 0.07);
         layer.y = lerp(layer.y, layer.ty, 0.07);
-        layer.scale = lerp(layer.scale, layer.tScale, 0.08);
+        layer.scale = lerp(layer.scale, layer.tScale, 0.22);
         layer.rot = lerp(layer.rot, layer.tRot, 0.07);
         layer.opacity = lerp(layer.opacity, layer.tOpacity, 0.08);
         layer.el.style.opacity = String(clamp01(layer.opacity));
@@ -157,6 +138,10 @@ window.ConcertoLayers = {
     return {
       setTouch,
       setGyro,
+      note(index, amount) {
+        if (!Number.isFinite(index) || index < 0 || index >= energy.length) return;
+        energy[index] = Math.max(energy[index], amount);
+      },
       pulse() {
         pulse = 1;
       },

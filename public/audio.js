@@ -32,6 +32,7 @@ window.ConcertoAudio = {
     let phrase = 0;
     let nextIdle = 0;
     let lastBell = 0;
+    const noteListeners = [];
 
     function unlock() {
       ensure();
@@ -161,6 +162,18 @@ window.ConcertoAudio = {
       gyro.x = lerp(gyro.x, gyro.tx, 0.06);
       gyro.y = lerp(gyro.y, gyro.ty, 0.06);
 
+      while (pendingNotes.length) {
+        const note = pendingNotes.shift();
+        const index = (Math.floor(clamp01(note.x) * 4) + touches) % 4;
+        touches += 1;
+        phrase = index;
+        emitNote(index, note.level);
+        if (ctx && ctx.state === 'running') {
+          playBell(index, note.level);
+          if (note.hammer) playHammer();
+        }
+      }
+
       if (!ctx || ctx.state !== 'running') return;
       const now = ctx.currentTime;
       if (!opened) {
@@ -185,24 +198,21 @@ window.ConcertoAudio = {
       const deepLevel = 0.015 + touch.active * 0.038 + Math.max(0, (touch.held || 0) - 1) * 0.008;
       deepGain.gain.setTargetAtTime(deepLevel, now, touch.active ? 0.55 : 1.5);
 
-      while (pendingNotes.length) {
-        const note = pendingNotes.shift();
-        const index = (Math.floor(clamp01(note.x) * 4) + touches) % 4;
-        touches += 1;
-        phrase = index;
-        playBell(melody[index], note.level);
-        if (note.hammer) playHammer();
-      }
-
       if (now > nextIdle && now - lastBell > 3) {
         phrase = (phrase + 1) % 4;
-        playBell(melody[phrase], 0.016);
+        playBell(phrase, 0.016);
+        emitNote(phrase, 0.016);
         nextIdle = now + 8.5 + (phrase % 3) * 1.4;
       }
     }
 
-    function playBell(freq, level) {
+    function emitNote(index, level) {
+      noteListeners.forEach((listener) => listener(index, level));
+    }
+
+    function playBell(index, level) {
       if (!ctx || !master) return;
+      const freq = melody[index];
       const now = ctx.currentTime;
       lastBell = now;
       const voice = ctx.createGain();
@@ -244,7 +254,15 @@ window.ConcertoAudio = {
     }
 
     unlock();
-    return { unlock, setTouch, setGyro, step };
+    return {
+      unlock,
+      setTouch,
+      setGyro,
+      step,
+      onNote(listener) {
+        noteListeners.push(listener);
+      },
+    };
   },
 };
 
