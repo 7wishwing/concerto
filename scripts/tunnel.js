@@ -71,42 +71,91 @@ async function ensureCloudflared() {
   return spec.binary;
 }
 
+// Error 1033 comes back as 530 while the edge is still learning the new address.
+function waitUntilReachable(url, cancelled) {
+  return new Promise((resolve) => {
+    let tries = 0;
+    function attempt() {
+      if (cancelled()) {
+        resolve(false);
+        return;
+      }
+      tries += 1;
+      const request = https.get(`${url}/api/info`, { timeout: 5000 }, (response) => {
+        response.resume();
+        if (response.statusCode === 200) resolve(true);
+        else retry();
+      });
+      request.on('timeout', () => request.destroy());
+      request.on('error', retry);
+    }
+    function retry() {
+      if (tries >= 60) {
+        console.error('공개 주소가 응답하지 않아 그대로 알립니다.');
+        resolve(true);
+        return;
+      }
+      setTimeout(attempt, 1000);
+    }
+    attempt();
+  });
+}
+
 function startTunnel() {
   const binary = target().binary;
   let child = null;
-  let announced = false;
   let stopped = false;
-  let attempts = 0;
+  let failures = 0;
 
   function launch() {
     if (stopped) return;
-    attempts += 1;
     let buffer = '';
+    let url = '';
+    let announced = false;
+    let checking = false;
     child = spawn(binary, ['tunnel', '--url', 'http://127.0.0.1:3000', '--no-autoupdate'], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
-    function takeUrl(chunk) {
+    // cloudflared prints the address, and even registers, before the edge can route it.
+    // Publish it only once a request through it succeeds, or the phone gets Error 1033.
+    function read(chunk) {
       buffer += chunk.toString();
       if (buffer.length > 20000) buffer = buffer.slice(-10000);
       if (announced) return;
-      const match = buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
-      if (!match) return;
-      announced = true;
-      fs.writeFileSync(urlFile, match[0]);
-      console.log('');
-      console.log('노트북   http://localhost:3000');
-      console.log(`아이폰   ${match[0]}/controller`);
-      console.log('');
+      if (!url) {
+        const match = buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+        if (match) url = match[0];
+      }
+      if (!url || checking || !/Registered tunnel connection/i.test(buffer)) return;
+      checking = true;
+      const self = child;
+      waitUntilReachable(url, () => stopped || child !== self).then((ok) => {
+        if (!ok || stopped || child !== self) return;
+        announced = true;
+        failures = 0;
+        fs.writeFileSync(urlFile, url);
+        console.log('');
+        console.log('노트북   http://localhost:3000');
+        console.log(`아이폰   ${url}/controller`);
+        console.log('');
+      });
     }
 
-    child.stdout.on('data', takeUrl);
-    child.stderr.on('data', takeUrl);
+    child.stdout.on('data', read);
+    child.stderr.on('data', read);
     child.on('exit', (code) => {
-      if (announced || stopped) return;
+      if (stopped) return;
+      fs.rmSync(urlFile, { force: true });
+      if (announced) {
+        console.error('공개 주소 연결이 끊어졌습니다. 새 주소로 다시 연결합니다');
+        setTimeout(launch, 1000);
+        return;
+      }
       if (buffer.trim()) console.error(buffer.trim());
       console.error(`공개 주소 연결이 끝났습니다. (${code})`);
-      if (attempts < 8) {
+      failures += 1;
+      if (failures < 8) {
         console.error('다시 연결합니다');
         const delay = buffer.includes('429') ? 8000 : 2000;
         setTimeout(launch, delay);

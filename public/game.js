@@ -65,32 +65,41 @@ function showPhoneLink() {
   const hasCode = /^\d{4}$/.test(code);
   const url = hasCode ? `${publicBase}/controller?code=${code}` : `${publicBase}/controller`;
   phoneUrlEl.textContent = url;
-  phoneQrEl.src = `/api/qr?code=${hasCode ? code : ''}`;
+  // The base is in the query so a new tunnel address is never served from cache.
+  phoneQrEl.src = `/api/qr?code=${hasCode ? code : ''}&base=${encodeURIComponent(publicBase)}`;
   phoneQrEl.alt = '아이폰 카메라로 스캔하면 컨트롤러가 연결됩니다';
   phoneQrEl.hidden = false;
 }
 
+function hidePhoneLink(text) {
+  phoneQrEl.hidden = true;
+  phoneQrEl.removeAttribute('src');
+  phoneUrlEl.textContent = text;
+}
+
 let phoneLinkTries = 0;
 
+// Keep asking: the tunnel can drop mid-show and come back with a new address.
 function loadPhoneLink() {
-  fetch('/api/info')
+  fetch('/api/info', { cache: 'no-store' })
     .then((response) => response.json())
     .then((info) => {
       if (info.publicBase) {
-        publicBase = info.publicBase;
-        showPhoneLink();
-        return;
+        phoneLinkTries = 0;
+        if (info.publicBase !== publicBase) {
+          publicBase = info.publicBase;
+          showPhoneLink();
+        }
+      } else {
+        publicBase = '';
+        phoneLinkTries += 1;
+        if (phoneLinkTries < 30) hidePhoneLink('아이폰 주소를 만드는 중');
+        else showLanLink(info);
       }
-      phoneLinkTries += 1;
-      if (phoneLinkTries < 30) {
-        phoneUrlEl.textContent = '아이폰 주소를 만드는 중';
-        setTimeout(loadPhoneLink, 1000);
-        return;
-      }
-      showLanLink(info);
+      setTimeout(loadPhoneLink, publicBase ? 5000 : 1000);
     })
     .catch(() => {
-      phoneUrlEl.textContent = '';
+      setTimeout(loadPhoneLink, 3000);
     });
 }
 
