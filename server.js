@@ -140,13 +140,14 @@ io.on('connection', (socket) => {
       y,
       active: payload.active ? 1 : 0,
     };
-    const x2 = clamp01(payload && payload.x2);
-    const y2 = clamp01(payload && payload.y2);
-    if (x2 !== null && y2 !== null) {
-      touch.x2 = x2;
-      touch.y2 = y2;
-      touch.active2 = payload.active2 ? 1 : 0;
-    }
+    ['2', '3', '4'].forEach((suffix) => {
+      const px = clamp01(payload && payload[`x${suffix}`]);
+      const py = clamp01(payload && payload[`y${suffix}`]);
+      if (px === null || py === null) return;
+      touch[`x${suffix}`] = px;
+      touch[`y${suffix}`] = py;
+      touch[`active${suffix}`] = payload[`active${suffix}`] ? 1 : 0;
+    });
     io.to(room.hostId).emit('touch', touch);
   });
 

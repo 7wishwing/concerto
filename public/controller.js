@@ -70,8 +70,8 @@ function showJoin(message) {
   document.querySelector('meta[name="theme-color"]').setAttribute('content', '#100e0c');
 }
 
-const bloom = document.getElementById('ink-bloom');
-const bloom2 = document.getElementById('ink-bloom-b');
+const blooms = [...document.querySelectorAll('#controls .ink-bloom')];
+const freeBlooms = [...blooms];
 
 let sensorListening = false;
 let sensorBase = null;
@@ -154,16 +154,25 @@ const fingers = new Map();
 const fingerBlooms = new Map();
 let touchTimer = 0;
 let lastHapticAt = 0;
-let lastTouch = { x: 0.5, y: 0.5, x2: 0.5, y2: 0.5 };
+let lastTouch = {
+  x: 0.5,
+  y: 0.5,
+  x2: 0.5,
+  y2: 0.5,
+  x3: 0.5,
+  y3: 0.5,
+  x4: 0.5,
+  y4: 0.5,
+};
 
 pad.addEventListener('touchend', () => grantFromGesture());
 pad.addEventListener('click', () => grantFromGesture());
 
 pad.addEventListener('pointerdown', (event) => {
   if (event.target.closest('button, input, label')) return;
-  if (fingers.has(event.pointerId) || fingers.size >= 2) return;
+  if (fingers.has(event.pointerId) || fingers.size >= 4 || freeBlooms.length === 0) return;
   fingers.set(event.pointerId, pointFrom(event));
-  const mark = fingers.size === 1 ? bloom : bloom2;
+  const mark = freeBlooms.shift();
   fingerBlooms.set(event.pointerId, mark);
   try {
     pad.setPointerCapture(event.pointerId);
@@ -199,7 +208,9 @@ function pointFrom(event) {
 function releaseFinger(id) {
   if (!fingers.has(id)) return;
   fingers.delete(id);
-  releaseBloom(fingerBlooms.get(id));
+  const mark = fingerBlooms.get(id);
+  releaseBloom(mark);
+  if (mark) freeBlooms.push(mark);
   fingerBlooms.delete(id);
   drawing = fingers.size > 0;
   queueTouch(true);
@@ -208,8 +219,11 @@ function releaseFinger(id) {
 function clearFingers() {
   fingers.clear();
   fingerBlooms.clear();
-  releaseBloom(bloom);
-  releaseBloom(bloom2);
+  freeBlooms.length = 0;
+  blooms.forEach((mark) => {
+    releaseBloom(mark);
+    freeBlooms.push(mark);
+  });
 }
 
 function releaseBloom(mark) {
@@ -228,16 +242,11 @@ function showMark(mark, point, grow) {
 
 function queueTouch(immediate) {
   const points = [...fingers.values()];
-  const first = points[0];
-  const second = points[1];
-  if (first) {
-    lastTouch.x = first.x;
-    lastTouch.y = first.y;
-  }
-  if (second) {
-    lastTouch.x2 = second.x;
-    lastTouch.y2 = second.y;
-  }
+  points.forEach((point, index) => {
+    const suffix = index === 0 ? '' : String(index + 1);
+    lastTouch[`x${suffix}`] = point.x;
+    lastTouch[`y${suffix}`] = point.y;
+  });
   if (immediate) {
     flushTouch();
     return;
@@ -252,14 +261,19 @@ function queueTouch(immediate) {
 function flushTouch() {
   if (!joined) return;
   const points = [...fingers.values()];
-  const second = points[1];
   socket.emit('touch', {
     x: lastTouch.x,
     y: lastTouch.y,
     active: points[0] ? 1 : 0,
-    x2: second ? second.x : lastTouch.x2,
-    y2: second ? second.y : lastTouch.y2,
-    active2: second ? 1 : 0,
+    x2: lastTouch.x2,
+    y2: lastTouch.y2,
+    active2: points[1] ? 1 : 0,
+    x3: lastTouch.x3,
+    y3: lastTouch.y3,
+    active3: points[2] ? 1 : 0,
+    x4: lastTouch.x4,
+    y4: lastTouch.y4,
+    active4: points[3] ? 1 : 0,
   });
 }
 

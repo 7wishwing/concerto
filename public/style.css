@@ -340,6 +340,7 @@ html.paper body {
   pointer-events: none;
   user-select: none;
   transform-origin: center;
+  will-change: transform, opacity;
 }
 
 .quiet {

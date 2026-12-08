@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1400">
+  <defs>
+    <filter id="edge" x="-30%" y="-30%" width="160%" height="160%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="3" seed="4" result="noise" />
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="16" />
+      <feGaussianBlur stdDeviation="1.4" />
+    </filter>
+  </defs>
+  <g filter="url(#edge)" fill="#6a655f">
+    <circle cx="318" cy="490" r="78" opacity="0.9" />
+    <circle cx="372" cy="548" r="64" opacity="0.82" />
+    <circle cx="286" cy="570" r="46" opacity="0.7" />
+    <circle cx="400" cy="470" r="34" opacity="0.55" />
+    <circle cx="470" cy="860" r="72" opacity="0.88" />
+    <circle cx="534" cy="930" r="58" opacity="0.78" />
+    <circle cx="430" cy="960" r="40" opacity="0.62" />
+    <circle cx="424" cy="730" r="28" opacity="0.5" />
+  </g>
+</svg>
