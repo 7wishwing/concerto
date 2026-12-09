@@ -1,4 +1,9 @@
 const socket = io();
+const audio = window.ConcertoAudio.create();
+
+function wakeAudio() {
+  audio.unlock();
+}
 
 const joinScreen = document.getElementById('join-screen');
 const form = document.getElementById('join-form');
@@ -21,6 +26,7 @@ function sendJoin() {
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
+  wakeAudio();
   grantFromGesture();
   autoJoinPending = false;
   sendJoin();
@@ -133,7 +139,9 @@ function onOrientation(event) {
   orientationTimer = window.setTimeout(() => {
     orientationTimer = 0;
     const next = pendingOrientation;
-    if (!next || !joined) return;
+    if (!next) return;
+    audio.setGyro(next);
+    if (!joined) return;
     hapticFromGyro(next);
     if (lastOrientation && lastOrientation.x === next.x && lastOrientation.y === next.y) return;
     lastOrientation = next;
@@ -165,10 +173,17 @@ let lastTouch = {
   y4: 0.5,
 };
 
-pad.addEventListener('touchend', () => grantFromGesture());
-pad.addEventListener('click', () => grantFromGesture());
+pad.addEventListener('touchend', () => {
+  wakeAudio();
+  grantFromGesture();
+});
+pad.addEventListener('click', () => {
+  wakeAudio();
+  grantFromGesture();
+});
 
 pad.addEventListener('pointerdown', (event) => {
+  wakeAudio();
   if (event.target.closest('button, input, label')) return;
   if (fingers.has(event.pointerId) || fingers.size >= 4 || freeBlooms.length === 0) return;
   fingers.set(event.pointerId, pointFrom(event));
@@ -261,7 +276,7 @@ function queueTouch(immediate) {
 function flushTouch() {
   if (!joined) return;
   const points = [...fingers.values()];
-  socket.emit('touch', {
+  const sample = {
     x: lastTouch.x,
     y: lastTouch.y,
     active: points[0] ? 1 : 0,
@@ -274,8 +289,17 @@ function flushTouch() {
     x4: lastTouch.x4,
     y4: lastTouch.y4,
     active4: points[3] ? 1 : 0,
-  });
+  };
+  audio.setTouch(sample);
+  socket.emit('touch', sample);
 }
+
+function frame() {
+  audio.step();
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
 
 function clamp01(value) {
   return Math.max(0, Math.min(1, value));

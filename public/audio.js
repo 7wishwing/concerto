@@ -33,6 +33,7 @@ window.ConcertoAudio = {
     let nextIdle = 0;
     let lastBell = 0;
     const noteListeners = [];
+    const unheard = [];
 
     function unlock() {
       ensure();
@@ -110,6 +111,8 @@ window.ConcertoAudio = {
       beach.src = '/audio/songjeong.m4a?v=aac';
       beach.loop = true;
       beach.preload = 'auto';
+      beach.playsInline = true;
+      beach.setAttribute('playsinline', '');
       beach.hidden = true;
       document.body.appendChild(beach);
       const beachSource = ctx.createMediaElementSource(beach);
@@ -167,14 +170,14 @@ window.ConcertoAudio = {
         const index = (Math.floor(clamp01(note.x) * 4) + touches) % 4;
         touches += 1;
         phrase = index;
+        note.index = index;
         emitNote(index, note.level);
-        if (ctx && ctx.state === 'running') {
-          playBell(index, note.level);
-          if (note.hammer) playHammer();
-        }
+        if (ctx && ctx.state === 'running') soundNote(note);
+        else if (unheard.length < 8) unheard.push(note);
       }
 
       if (!ctx || ctx.state !== 'running') return;
+      while (unheard.length) soundNote(unheard.shift());
       const now = ctx.currentTime;
       if (!opened) {
         master.gain.exponentialRampToValueAtTime(1, now + 3.2);
@@ -208,6 +211,11 @@ window.ConcertoAudio = {
 
     function emitNote(index, level) {
       noteListeners.forEach((listener) => listener(index, level));
+    }
+
+    function soundNote(note) {
+      playBell(note.index, note.level);
+      if (note.hammer) playHammer();
     }
 
     function playBell(index, level) {
