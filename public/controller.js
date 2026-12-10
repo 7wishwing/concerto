@@ -160,6 +160,7 @@ function round3(value) {
 const pad = document.querySelector('.pad');
 const fingers = new Map();
 const fingerBlooms = new Map();
+const slots = [null, null, null, null];
 let touchTimer = 0;
 let lastHapticAt = 0;
 let lastTouch = {
@@ -186,7 +187,9 @@ pad.addEventListener('pointerdown', (event) => {
   wakeAudio();
   if (event.target.closest('button, input, label')) return;
   if (fingers.has(event.pointerId) || fingers.size >= 4 || freeBlooms.length === 0) return;
-  fingers.set(event.pointerId, pointFrom(event));
+  const point = pointFrom(event);
+  if (claimSlot(event.pointerId, point) < 0) return;
+  fingers.set(event.pointerId, point);
   const mark = freeBlooms.shift();
   fingerBlooms.set(event.pointerId, mark);
   try {
@@ -197,13 +200,13 @@ pad.addEventListener('pointerdown', (event) => {
   drawing = true;
   syncBreath();
   if (fingers.size === 1) hapticTap();
-  showMark(mark, fingers.get(event.pointerId), true);
+  showMark(mark, point, true);
   queueTouch(true);
 });
 
 pad.addEventListener('pointermove', (event) => {
   if (!fingers.has(event.pointerId)) return;
-  const point = pointFrom(event);
+  const point = smoothSlot(event.pointerId, pointFrom(event));
   fingers.set(event.pointerId, point);
   showMark(fingerBlooms.get(event.pointerId), point, false);
   queueTouch(false);
@@ -211,18 +214,63 @@ pad.addEventListener('pointermove', (event) => {
 
 pad.addEventListener('pointerup', (event) => releaseFinger(event.pointerId));
 pad.addEventListener('pointercancel', (event) => releaseFinger(event.pointerId));
+pad.addEventListener('lostpointercapture', (event) => {
+  if (fingers.has(event.pointerId)) releaseFinger(event.pointerId);
+});
+window.addEventListener('pagehide', clearFingers);
+window.addEventListener('blur', () => {
+  if (fingers.size) clearFingers();
+});
 
 function pointFrom(event) {
+  const rect = pad.getBoundingClientRect();
   return {
-    x: round3(clamp01(event.clientX / window.innerWidth)),
-    y: round3(clamp01(event.clientY / window.innerHeight)),
+    x: round3(clamp01((event.clientX - rect.left) / Math.max(1, rect.width))),
+    y: round3(clamp01((event.clientY - rect.top) / Math.max(1, rect.height))),
     clientX: event.clientX,
     clientY: event.clientY,
   };
 }
 
+function slotIndex(id) {
+  return slots.findIndex((slot) => slot && slot.id === id);
+}
+
+function claimSlot(id, point) {
+  let index = slotIndex(id);
+  if (index < 0) index = slots.findIndex((slot) => !slot);
+  if (index < 0) return -1;
+  slots[index] = {
+    id,
+    x: point.x,
+    y: point.y,
+    clientX: point.clientX,
+    clientY: point.clientY,
+  };
+  return index;
+}
+
+function smoothSlot(id, point) {
+  const slot = slots[slotIndex(id)];
+  if (!slot) return point;
+  const jump = Math.hypot(point.x - slot.x, point.y - slot.y);
+  const blend = jump > 0.22 ? 0.28 : 0.7;
+  slot.x = round3(slot.x + (point.x - slot.x) * blend);
+  slot.y = round3(slot.y + (point.y - slot.y) * blend);
+  slot.clientX = point.clientX;
+  slot.clientY = point.clientY;
+  return {
+    x: slot.x,
+    y: slot.y,
+    clientX: point.clientX,
+    clientY: point.clientY,
+  };
+}
+
 function releaseFinger(id) {
   if (!fingers.has(id)) return;
+  const index = slotIndex(id);
+  if (index >= 0) slots[index] = null;
   fingers.delete(id);
   const mark = fingerBlooms.get(id);
   releaseBloom(mark);
@@ -238,6 +286,7 @@ function syncBreath() {
 }
 
 function clearFingers() {
+  slots.fill(null);
   fingers.clear();
   fingerBlooms.clear();
   freeBlooms.length = 0;
@@ -246,6 +295,7 @@ function clearFingers() {
     freeBlooms.push(mark);
   });
   syncBreath();
+  queueTouch(true);
 }
 
 function releaseBloom(mark) {
@@ -282,21 +332,28 @@ function queueTouch(immediate) {
 
 function flushTouch() {
   if (!joined) return;
-  const points = [...fingers.values()];
   const sample = {
-    x: lastTouch.x,
-    y: lastTouch.y,
-    active: points[0] ? 1 : 0,
-    x2: lastTouch.x2,
-    y2: lastTouch.y2,
-    active2: points[1] ? 1 : 0,
-    x3: lastTouch.x3,
-    y3: lastTouch.y3,
-    active3: points[2] ? 1 : 0,
-    x4: lastTouch.x4,
-    y4: lastTouch.y4,
-    active4: points[3] ? 1 : 0,
+    x: slots[0] ? slots[0].x : lastTouch.x,
+    y: slots[0] ? slots[0].y : lastTouch.y,
+    active: slots[0] ? 1 : 0,
+    x2: slots[1] ? slots[1].x : lastTouch.x2,
+    y2: slots[1] ? slots[1].y : lastTouch.y2,
+    active2: slots[1] ? 1 : 0,
+    x3: slots[2] ? slots[2].x : lastTouch.x3,
+    y3: slots[2] ? slots[2].y : lastTouch.y3,
+    active3: slots[2] ? 1 : 0,
+    x4: slots[3] ? slots[3].x : lastTouch.x4,
+    y4: slots[3] ? slots[3].y : lastTouch.y4,
+    active4: slots[3] ? 1 : 0,
   };
+  lastTouch.x = sample.x;
+  lastTouch.y = sample.y;
+  lastTouch.x2 = sample.x2;
+  lastTouch.y2 = sample.y2;
+  lastTouch.x3 = sample.x3;
+  lastTouch.y3 = sample.y3;
+  lastTouch.x4 = sample.x4;
+  lastTouch.y4 = sample.y4;
   audio.setTouch(sample);
   socket.emit('touch', sample);
 }

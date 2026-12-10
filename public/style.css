@@ -20,7 +20,7 @@ html {
 }
 
 html.paper {
-  background-color: #ffffff;
+  background-color: #f3f0e8;
   color-scheme: light;
 }
 
@@ -301,8 +301,11 @@ body {
   }
 }
 
+.screen-controller,
+.play-screen,
 .pad {
   touch-action: none;
+  overscroll-behavior: none;
 }
 
 .screen-controller button,
@@ -345,7 +348,7 @@ body {
 }
 
 html.paper body {
-  background-color: #ffffff;
+  background-color: #f3f0e8;
   background-image: none;
   color: #241c16;
 }

@@ -8,10 +8,21 @@ window.ConcertoLayers = {
     canvas.className = 'ink-canvas';
     field.appendChild(canvas);
     const view = canvas.getContext('2d', { alpha: false });
+    const sheet = document.createElement('canvas');
+    const sheetCtx = sheet.getContext('2d');
 
     const stains = [];
     const open = [];
+    const hands = [0, 1, 2, 3].map(() => ({
+      down: false,
+      stain: null,
+      x: 0,
+      y: 0,
+      travel: 0,
+      since: 0,
+    }));
     let lastKind = -1;
+    let paintTurn = 0;
     const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
     const touch = {
       x: 0.5, y: 0.5, tx: 0.5, ty: 0.5,
@@ -30,13 +41,18 @@ window.ConcertoLayers = {
       const nextW = Math.max(1, Math.round(rect.width * dpr));
       const nextH = Math.max(1, Math.round(rect.height * dpr));
       if (nextW === width && nextH === height) return;
+      const previous = width ? snapshot(sheet) : null;
       width = nextW;
       height = nextH;
       canvas.width = width;
       canvas.height = height;
+      sheet.width = width;
+      sheet.height = height;
+      sheetCtx.clearRect(0, 0, width, height);
+      if (previous) sheetCtx.drawImage(previous, 0, 0);
     }
 
-    function spawn(px, py, link) {
+    function spawn(px, py, link, scale) {
       const blot = document.createElement('canvas');
       blot.width = SIZE;
       blot.height = SIZE;
@@ -53,7 +69,10 @@ window.ConcertoLayers = {
         const angle = (i / BINS) * Math.PI * 2;
         const lobe = fbm(noise, Math.cos(angle) * tone.freq + seed, Math.sin(angle) * tone.freq);
         const jag = fbm(noise, Math.cos(angle) * 4.2 + seed, Math.sin(angle) * 4.2 + 4);
-        target[i] = SIZE * tone.span * (tone.base + lobe * tone.swing) * (1 - tone.jag * 0.25 + jag * tone.jag);
+        target[i] = Math.min(
+          SIZE * 0.32,
+          SIZE * (scale || 1) * tone.span * (tone.base + lobe * tone.swing) * (1 - tone.jag * 0.25 + jag * tone.jag),
+        );
         rate[i] = tone.pace * (0.35 + fbm(noise, i * 0.2, seed) * 0.9);
         reach[i] = target[i] * (0.12 + rate[i] * 0.05);
       }
@@ -103,31 +122,32 @@ window.ConcertoLayers = {
         const step = stain.rate[i] * (8 + stain.amount * 10) * Math.max(0.2, bias) * hold * dt;
         const next = stain.reach[i] + (stain.target[i] * (0.78 + stain.amount * 0.28) - stain.reach[i]) * Math.min(0.1, step);
         if (Math.abs(next - stain.reach[i]) > 0.08) moved = true;
-        stain.reach[i] = next;
-        if (!stain.held) stain.rate[i] *= 0.994;
+        stain.reach[i] = Math.min(SIZE * 0.32, next);
+        if (!stain.held) stain.rate[i] *= 0.996;
       }
       if (moved) stain.dirty = true;
     }
 
     function paint(stain) {
       const data = stain.image.data;
+      data.fill(0);
       const cx = SIZE / 2;
       const cy = SIZE / 2;
       let maxReach = 1;
       for (let i = 0; i < BINS; i += 1) maxReach = Math.max(maxReach, stain.reach[i]);
+      const radius = Math.min(SIZE / 2 - 4, maxReach * 1.25);
+      const minX = Math.max(3, Math.floor(cx - radius));
+      const maxX = Math.min(SIZE - 3, Math.ceil(cx + radius));
+      const minY = Math.max(3, Math.floor(cy - radius));
+      const maxY = Math.min(SIZE - 3, Math.ceil(cy + radius));
+      const limit2 = maxReach * maxReach * 1.35;
 
-      for (let y = 0; y < SIZE; y += 1) {
-        for (let x = 0; x < SIZE; x += 1) {
-          const idx = (y * SIZE + x) * 4;
+      for (let y = minY; y < maxY; y += 1) {
+        for (let x = minX; x < maxX; x += 1) {
           const dx = x - cx;
           const dy = y - cy;
-          if (dx * dx + dy * dy > maxReach * maxReach * 1.35) {
-            data[idx] = 255;
-            data[idx + 1] = 255;
-            data[idx + 2] = 255;
-            data[idx + 3] = 255;
-            continue;
-          }
+          if (dx * dx + dy * dy > limit2) continue;
+          const idx = (y * SIZE + x) * 4;
 
           const turned = rotate(dx, dy, stain.rot);
           const sx = turned.x / stain.stretchX;
@@ -145,24 +165,28 @@ window.ConcertoLayers = {
 
           const pools = sample(noise, x * 0.028 + stain.seed, y * 0.026);
           const veins = ridged(noise, x * 0.07 + stain.seed, y * 0.08);
+          const fine = fbm(noise, x * 0.2 + stain.seed, y * 0.18);
           const wet = smooth(0.0, stain.tone.edge, field);
           const depth = smooth(stain.tone.core, stain.tone.core + 0.42, field);
           const ridge = ridged(noise, x * 0.11 + 4, y * 0.15 + stain.seed);
           const along = Math.abs(Math.cos(angle - stain.fiberAngle));
           const fiber = field > -stain.tone.fiber && field < 0.06 && ridge > 0.9 && along > 0.55;
+          const rim = field > -0.08 && field < 0.18;
 
           let pigment = 0;
           if (wet > 0) {
             pigment = wet * stain.tone.wash + depth * (stain.tone.body + pools * stain.tone.body);
             pigment *= 0.9 + 0.1 * (1 - veins);
           }
+          if (field > 0.42) pigment = Math.max(pigment, (0.5 + field * 0.55) * stain.tone.cap);
           if (fiber) pigment = Math.max(pigment, (ridge - 0.9) * stain.tone.fiber * 4);
+          if (rim && fine > 0.74) pigment = Math.max(pigment, (fine - 0.74) * 2.1 * stain.tone.cap);
+          if (rim && fine < 0.36) pigment *= 0.28;
           const darkness = Math.max(0, Math.min(stain.tone.cap, pigment * (0.75 + stain.amount * 0.35)));
-          const paper = Math.round(255 * (1 - darkness));
-          data[idx] = paper;
-          data[idx + 1] = paper;
-          data[idx + 2] = paper;
-          data[idx + 3] = 255;
+          data[idx] = 14;
+          data[idx + 1] = 14;
+          data[idx + 2] = 14;
+          data[idx + 3] = Math.round(Math.min(1, darkness) * 255);
         }
       }
       stain.ctx.putImageData(stain.image, 0, 0);
@@ -170,15 +194,46 @@ window.ConcertoLayers = {
     }
 
     function composite() {
-      view.fillStyle = '#ffffff';
+      view.filter = 'none';
+      view.globalAlpha = 1;
+      view.globalCompositeOperation = 'source-over';
+      view.fillStyle = '#f3f0e8';
       view.fillRect(0, 0, width, height);
-      view.globalCompositeOperation = 'multiply';
+      view.drawImage(sheet, 0, 0);
       stains.forEach((stain) => {
-        view.filter = `blur(${stain.tone.soft}px)`;
         view.drawImage(stain.canvas, stain.x - SIZE / 2, stain.y - SIZE / 2);
       });
-      view.filter = 'none';
-      view.globalCompositeOperation = 'source-over';
+    }
+
+    function dust(x0, y0, x1, y1) {
+      const dist = Math.hypot(x1 - x0, y1 - y0);
+      const steps = Math.max(1, Math.round(dist / 18));
+      for (let i = 0; i <= steps; i += 1) {
+        if (Math.random() > 0.62) continue;
+        const t = i / Math.max(1, steps);
+        const x = x0 + (x1 - x0) * t + (Math.random() - 0.5) * 14;
+        const y = y0 + (y1 - y0) * t + (Math.random() - 0.5) * 14;
+        const size = Math.random() < 0.78 ? 1 : 2;
+        sheetCtx.fillStyle = `rgba(14,14,14,${0.28 + Math.random() * 0.4})`;
+        sheetCtx.fillRect(x, y, size, size);
+      }
+    }
+
+    function paintNext() {
+      const count = stains.length;
+      if (!count) return;
+      const held = stains.find((stain) => stain.dirty && stain.held);
+      if (held) {
+        paint(held);
+        return;
+      }
+      for (let n = 0; n < count; n += 1) {
+        const stain = stains[paintTurn % count];
+        paintTurn += 1;
+        if (!stain.dirty) continue;
+        paint(stain);
+        return;
+      }
     }
 
     function fingers() {
@@ -190,28 +245,53 @@ window.ConcertoLayers = {
       return points;
     }
 
-    function assign(points) {
-      const used = new Set();
-      open.forEach((stain) => {
-        let best = -1;
-        let bestDist = 90;
-        points.forEach((point, index) => {
-          if (used.has(index)) return;
-          const dist = Math.hypot(point.x - stain.x, point.y - stain.y);
-          if (dist < bestDist) {
-            best = index;
-            bestDist = dist;
-          }
-        });
-        if (best >= 0) used.add(best);
-        stain.held = best >= 0;
-      });
-      for (let i = open.length - 1; i >= 0; i -= 1) {
-        if (!open[i].held) open.splice(i, 1);
-      }
-      points.forEach((point, index) => {
-        if (used.has(index)) return;
-        spawn(point.x, point.y);
+    function points() {
+      return [
+        touch.active ? { x: touch.x * width, y: touch.y * height } : null,
+        touch.second ? { x: touch.x2 * width, y: touch.y2 * height } : null,
+        touch.third ? { x: touch.x3 * width, y: touch.y3 * height } : null,
+        touch.fourth ? { x: touch.x4 * width, y: touch.y4 * height } : null,
+      ];
+    }
+
+    function follow() {
+      points().forEach((point, index) => {
+        const hand = hands[index];
+        if (!point) {
+          if (hand.stain) hand.stain.held = false;
+          hand.down = false;
+          hand.stain = null;
+          hand.travel = 0;
+          hand.since = 0;
+          return;
+        }
+        if (!hand.down || !hand.stain) {
+          hand.stain = spawn(point.x, point.y, true, 1);
+          hand.down = true;
+          hand.x = point.x;
+          hand.y = point.y;
+          hand.travel = 0;
+          hand.since = 0;
+          return;
+        }
+        const dist = Math.hypot(point.x - hand.x, point.y - hand.y);
+        hand.stain.held = true;
+        if (dist < 8) return;
+        const fromX = hand.x;
+        const fromY = hand.y;
+        hand.x = point.x;
+        hand.y = point.y;
+        hand.travel += dist;
+        hand.since += dist;
+        if (hand.since > 22) {
+          hand.since = 0;
+          dust(fromX, fromY, point.x, point.y);
+        }
+        if (hand.travel < 108 || stains.length >= 12) return;
+        hand.travel = 0;
+        hand.stain.held = false;
+        dust(hand.stain.x, hand.stain.y, point.x, point.y);
+        hand.stain = spawn(point.x, point.y, true, 0.8);
       });
     }
 
@@ -232,12 +312,10 @@ window.ConcertoLayers = {
       tilt.x = lerp(tilt.x, tilt.tx, 0.06);
       tilt.y = lerp(tilt.y, tilt.ty, 0.06);
 
-      assign(fingers());
+      follow();
 
       stains.forEach((stain) => grow(stain, dt));
-      stains.forEach((stain) => {
-        if (stain.dirty) paint(stain);
-      });
+      paintNext();
       composite();
     }
 
@@ -247,12 +325,28 @@ window.ConcertoLayers = {
     return {
       setTouch(sample) {
         if (!Number.isFinite(sample.x) || !Number.isFinite(sample.y)) return;
+        if (sample.active && !touch.active) {
+          touch.x = sample.x;
+          touch.y = sample.y;
+        }
         touch.tx = sample.x;
         touch.ty = sample.y;
         touch.active = sample.active ? 1 : 0;
         const second = sample.active2 && Number.isFinite(sample.x2) && Number.isFinite(sample.y2);
         const third = sample.active3 && Number.isFinite(sample.x3) && Number.isFinite(sample.y3);
         const fourth = sample.active4 && Number.isFinite(sample.x4) && Number.isFinite(sample.y4);
+        if (second && !touch.second) {
+          touch.x2 = sample.x2;
+          touch.y2 = sample.y2;
+        }
+        if (third && !touch.third) {
+          touch.x3 = sample.x3;
+          touch.y3 = sample.y3;
+        }
+        if (fourth && !touch.fourth) {
+          touch.x4 = sample.x4;
+          touch.y4 = sample.y4;
+        }
         touch.second = second ? 1 : 0;
         touch.third = third ? 1 : 0;
         touch.fourth = fourth ? 1 : 0;
@@ -280,6 +374,14 @@ window.ConcertoLayers = {
     };
   },
 };
+
+function snapshot(source) {
+  const copy = document.createElement('canvas');
+  copy.width = source.width;
+  copy.height = source.height;
+  copy.getContext('2d').drawImage(source, 0, 0);
+  return copy;
+}
 
 function toneOf(kind) {
   if (kind === 0) {
