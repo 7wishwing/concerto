@@ -311,6 +311,39 @@ body {
   touch-action: manipulation;
 }
 
+.screen-controller {
+  background-color: #ffffff;
+  background-image: none;
+  color: #111111;
+}
+
+.screen-controller .label,
+.screen-controller .join-message {
+  color: #111111;
+}
+
+.screen-controller .code-input {
+  border: 1px solid #111111;
+  border-radius: 0;
+  background: #ffffff;
+  color: #111111;
+}
+
+.screen-controller .code-input::placeholder {
+  color: rgba(17, 17, 17, 0.28);
+}
+
+.screen-controller .code-input:focus {
+  outline: 1px solid #111111;
+  border-color: #111111;
+}
+
+.screen-controller .join-button {
+  border-radius: 0;
+  background: #111111;
+  color: #ffffff;
+}
+
 html.paper body {
   background-color: #ffffff;
   background-image: none;
@@ -413,6 +446,42 @@ html.paper body {
   background: #ffffff;
   color: #1c1b19;
   overflow: hidden;
+}
+
+.breath {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34vmin;
+  height: 34vmin;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    #080808 0%,
+    rgba(8, 8, 8, 0.88) 40%,
+    rgba(8, 8, 8, 0.22) 68%,
+    rgba(8, 8, 8, 0) 78%
+  );
+  animation: breath 5.6s ease-in-out infinite;
+}
+
+@keyframes breath {
+  0%,
+  100% {
+    opacity: 0.18;
+    transform: translate(-50%, -50%) scale(0.84);
+  }
+  46% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+}
+
+.play-screen.is-touching .breath {
+  animation: none;
+  opacity: 0;
+  transition: opacity 0.7s ease;
 }
 
 .ink-bloom {

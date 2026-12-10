@@ -1,5 +1,6 @@
 window.ConcertoAudio = {
-  create() {
+  create(options = {}) {
+    const output = options.level > 0 ? options.level : 1;
     const touch = {
       x: 0.5,
       y: 0.5,
@@ -180,7 +181,7 @@ window.ConcertoAudio = {
       while (unheard.length) soundNote(unheard.shift());
       const now = ctx.currentTime;
       if (!opened) {
-        master.gain.exponentialRampToValueAtTime(1, now + 3.2);
+        master.gain.exponentialRampToValueAtTime(output, now + 3.2);
         opened = true;
         nextIdle = now + 5;
       }
@@ -261,7 +262,7 @@ window.ConcertoAudio = {
       hammer.stop(now + 0.18);
     }
 
-    unlock();
+    if (!options.defer) unlock();
     return {
       unlock,
       setTouch,

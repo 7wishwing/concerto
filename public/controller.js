@@ -1,5 +1,5 @@
 const socket = io();
-const audio = window.ConcertoAudio.create();
+const audio = window.ConcertoAudio.create({ defer: true, level: 1.7 });
 
 function wakeAudio() {
   audio.unlock();
@@ -73,7 +73,7 @@ function showJoin(message) {
   joinScreen.hidden = false;
   form.hidden = false;
   messageEl.textContent = message;
-  document.querySelector('meta[name="theme-color"]').setAttribute('content', '#100e0c');
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff');
 }
 
 const blooms = [...document.querySelectorAll('#controls .ink-bloom')];
@@ -195,6 +195,7 @@ pad.addEventListener('pointerdown', (event) => {
     // 합성 이벤트에는 포인터를 붙잡을 수 없다.
   }
   drawing = true;
+  syncBreath();
   if (fingers.size === 1) hapticTap();
   showMark(mark, fingers.get(event.pointerId), true);
   queueTouch(true);
@@ -228,7 +229,12 @@ function releaseFinger(id) {
   if (mark) freeBlooms.push(mark);
   fingerBlooms.delete(id);
   drawing = fingers.size > 0;
+  syncBreath();
   queueTouch(true);
+}
+
+function syncBreath() {
+  controls.classList.toggle('is-touching', fingers.size > 0);
 }
 
 function clearFingers() {
@@ -239,6 +245,7 @@ function clearFingers() {
     releaseBloom(mark);
     freeBlooms.push(mark);
   });
+  syncBreath();
 }
 
 function releaseBloom(mark) {

@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#100e0c" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light" />
     <title>CONCERTO — 컨트롤러</title>
-    <link rel="stylesheet" href="/style.css?v=pad" />
+    <link rel="stylesheet" href="/style.css?v=ink" />
   </head>
   <body class="screen-controller">
     <main class="pad">
@@ -32,6 +32,7 @@
       </section>
 
       <section id="controls" class="controls play-screen" hidden>
+        <div class="breath" aria-hidden="true"></div>
         <div class="ink-bloom"></div>
         <div class="ink-bloom"></div>
         <div class="ink-bloom"></div>
@@ -39,7 +40,7 @@
       </section>
     </main>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="/audio.js?v=piano"></script>
-    <script src="/controller.js?v=phone"></script>
+    <script src="/audio.js?v=hear"></script>
+    <script src="/controller.js?v=ink"></script>
   </body>
 </html>
