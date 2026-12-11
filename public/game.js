@@ -15,10 +15,58 @@ function wakeAudio() {
 }
 
 wakeAudio();
-document.addEventListener('pointerdown', wakeAudio);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') wakeAudio();
 });
+
+const localPointers = new Map();
+
+function localPoint(event) {
+  const rect = field.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width))),
+    y: Math.max(0, Math.min(1, (event.clientY - rect.top) / Math.max(1, rect.height))),
+  };
+}
+
+function playLocalTouch() {
+  const points = [...localPointers.values()].slice(0, 4);
+  const sample = {
+    x: points[0] ? points[0].x : 0.5,
+    y: points[0] ? points[0].y : 0.5,
+    active: points[0] ? 1 : 0,
+  };
+  [1, 2, 3].forEach((index) => {
+    const point = points[index];
+    const suffix = index + 1;
+    sample[`x${suffix}`] = point ? point.x : 0.5;
+    sample[`y${suffix}`] = point ? point.y : 0.5;
+    sample[`active${suffix}`] = point ? 1 : 0;
+  });
+  wakeAudio();
+  layers.setTouch(sample);
+  audio.setTouch(sample);
+}
+
+document.addEventListener('pointerdown', (event) => {
+  if (localPointers.size >= 4) return;
+  localPointers.set(event.pointerId, localPoint(event));
+  playLocalTouch();
+});
+
+document.addEventListener('pointermove', (event) => {
+  if (!localPointers.has(event.pointerId)) return;
+  localPointers.set(event.pointerId, localPoint(event));
+  playLocalTouch();
+});
+
+function releaseLocalPointer(id) {
+  if (!localPointers.delete(id)) return;
+  playLocalTouch();
+}
+
+document.addEventListener('pointerup', (event) => releaseLocalPointer(event.pointerId));
+document.addEventListener('pointercancel', (event) => releaseLocalPointer(event.pointerId));
 
 function savedRoom() {
   try {

@@ -171,14 +171,14 @@ window.ConcertoLayers = {
       sheetCtx.fillStyle = '#0c0a08';
       clusters.forEach((spot) => carbon(spot.x, spot.y, spot.r));
       centerForms();
-      growForms(1.22);
       containForms();
+      scaleForms(0.26 / 0.36);
       centerForms();
       formed = true;
     }
 
     function containForms() {
-      const limit = Math.max(40, Math.min(width * 0.5 - width * 0.115, height * 0.5 - height * 0.155));
+      const limit = Math.min(width, height) * 0.36;
       const cx = width * 0.5;
       const cy = height * 0.5;
       for (let i = 0; i < grains.length; i += 4) {
@@ -192,7 +192,7 @@ window.ConcertoLayers = {
       }
     }
 
-    function growForms(factor) {
+    function scaleForms(factor) {
       const cx = width * 0.5;
       const cy = height * 0.5;
       for (let i = 0; i < grains.length; i += 4) {

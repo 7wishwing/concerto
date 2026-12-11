@@ -31,7 +31,7 @@ window.ConcertoAudio = {
     let phrase = 0;
     let nextIdle = 0;
     let lastBell = 0;
-    let lifted = false;
+    let voiced = -1;
     const noteListeners = [];
     const unheard = [];
 
@@ -198,16 +198,15 @@ window.ConcertoAudio = {
     }
 
     function followHeld() {
-      if (held <= 0) {
-        lifted = false;
-        return;
-      }
       const tilt = Math.min(1, Math.hypot(gyro.x, gyro.y));
-      const next = tilt > 0.28 ? true : tilt < 0.14 ? false : lifted;
-      if (next === lifted) return;
-      lifted = next;
-      const center = melody[phrase % melody.length];
-      ring(next ? center * 2 : center, 0.05);
+      const index = phrase % melody.length;
+      const steps = tilt < 0.14 ? 0 : tilt < 0.34 ? 1 : tilt < 0.56 ? 2 : 3;
+      const degree = Math.min(melody.length - 1, index + steps);
+      if (degree === voiced) return;
+      const raised = voiced > index;
+      voiced = degree;
+      if (steps === 0 && !raised) return;
+      ring(melody[degree], 0.06);
     }
 
     function soundNote(note) {
