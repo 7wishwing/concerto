@@ -17,8 +17,6 @@ window.ConcertoAudio = {
     let ctx = null;
     let master = null;
     let oceanLow = null;
-    let oceanAir = null;
-    let oceanFilter = null;
     let deepFilter = null;
     let deepGain = null;
     let deepA = null;
@@ -33,6 +31,7 @@ window.ConcertoAudio = {
     let phrase = 0;
     let nextIdle = 0;
     let lastBell = 0;
+    let lifted = false;
     const noteListeners = [];
     const unheard = [];
 
@@ -61,31 +60,18 @@ window.ConcertoAudio = {
 
       shore = makeShore(ctx, 8);
       const low = ctx.createBufferSource();
-      const air = ctx.createBufferSource();
       low.buffer = shore;
-      air.buffer = shore;
       low.loop = true;
-      air.loop = true;
       const lowFilter = ctx.createBiquadFilter();
       lowFilter.type = 'lowpass';
       lowFilter.frequency.value = 280;
       lowFilter.Q.value = 0.4;
-      oceanFilter = ctx.createBiquadFilter();
-      oceanFilter.type = 'lowpass';
-      oceanFilter.frequency.value = 900;
-      oceanFilter.Q.value = 0.3;
       oceanLow = ctx.createGain();
-      oceanAir = ctx.createGain();
       oceanLow.gain.value = 0.0001;
-      oceanAir.gain.value = 0.0001;
       low.connect(lowFilter);
       lowFilter.connect(oceanLow);
-      air.connect(oceanFilter);
-      oceanFilter.connect(oceanAir);
       oceanLow.connect(master);
-      oceanAir.connect(master);
       low.start();
-      air.start();
 
       deepA = ctx.createOscillator();
       deepB = ctx.createOscillator();
@@ -189,18 +175,15 @@ window.ConcertoAudio = {
       if (beachGain) beachGain.gain.setTargetAtTime(0.05, now, 2.4);
 
       const tide = 0.5 + 0.5 * Math.sin(now * 0.23);
-      const wash = 0.5 + 0.5 * Math.sin(now * 0.47 + 1.4);
-      const tilt = Math.min(1, Math.hypot(gyro.x, gyro.y));
       oceanLow.gain.setTargetAtTime(0.028 + tide * 0.03, now, 1.6);
-      oceanAir.gain.setTargetAtTime(0.01 + wash * 0.016 + tilt * 0.004, now, 1.8);
-      oceanFilter.frequency.setTargetAtTime(640 + tide * 280, now, 1.5);
 
       const deepNote = 73.42 * Math.pow(2, (touch.x - 0.5) * 0.16);
       deepA.frequency.setTargetAtTime(deepNote, now, 0.9);
       deepB.frequency.setTargetAtTime(deepNote * 1.5, now, 1);
-      deepFilter.frequency.setTargetAtTime(360 + touch.y * 80 + tilt * 40, now, 0.8);
+      deepFilter.frequency.setTargetAtTime(360 + touch.y * 80, now, 0.8);
       const deepLevel = 0.015 + touch.active * 0.038 + Math.max(0, (touch.held || 0) - 1) * 0.008;
       deepGain.gain.setTargetAtTime(deepLevel, now, touch.active ? 0.55 : 1.5);
+      followHeld(now);
 
       if (now > nextIdle && now - lastBell > 3) {
         phrase = (phrase + 1) % 4;
@@ -214,14 +197,30 @@ window.ConcertoAudio = {
       noteListeners.forEach((listener) => listener(index, level));
     }
 
+    function followHeld() {
+      if (held <= 0) {
+        lifted = false;
+        return;
+      }
+      const tilt = Math.min(1, Math.hypot(gyro.x, gyro.y));
+      const next = tilt > 0.28 ? true : tilt < 0.14 ? false : lifted;
+      if (next === lifted) return;
+      lifted = next;
+      const center = melody[phrase % melody.length];
+      ring(next ? center * 2 : center, 0.05);
+    }
+
     function soundNote(note) {
       playBell(note.index, note.level);
       if (note.hammer) playHammer();
     }
 
     function playBell(index, level) {
+      ring(melody[index], level);
+    }
+
+    function ring(freq, level) {
       if (!ctx || !master) return;
-      const freq = melody[index];
       const now = ctx.currentTime;
       lastBell = now;
       const voice = ctx.createGain();

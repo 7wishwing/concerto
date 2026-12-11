@@ -20,7 +20,7 @@ html {
 }
 
 html.paper {
-  background-color: #f3f0e8;
+  background-color: #ffffff;
   color-scheme: light;
 }
 
@@ -348,7 +348,7 @@ body {
 }
 
 html.paper body {
-  background-color: #f3f0e8;
+  background-color: #ffffff;
   background-image: none;
   color: #241c16;
 }
@@ -363,8 +363,13 @@ html.paper body {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 1;
   pointer-events: none;
-  background: none;
+  background:
+    linear-gradient(to right, #000000 0%, rgba(0, 0, 0, 0) 9%),
+    linear-gradient(to left, #000000 0%, rgba(0, 0, 0, 0) 9%),
+    linear-gradient(to bottom, #000000 0%, rgba(0, 0, 0, 0) 12%),
+    linear-gradient(to top, #000000 0%, rgba(0, 0, 0, 0) 12%);
 }
 
 .ink-canvas {
@@ -394,7 +399,7 @@ html.paper body {
   z-index: 2;
   margin: 0;
   max-width: min(420px, calc(100vw - 40px));
-  color: rgba(36, 28, 22, 0.62);
+  color: rgba(255, 255, 255, 0.82);
   pointer-events: none;
 }
 
@@ -451,63 +456,35 @@ html.paper body {
   overflow: hidden;
 }
 
-.breath {
+.sound-mark {
+  --note: 0.4;
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 34vmin;
-  height: 34vmin;
+  width: 72vmin;
+  height: 72vmin;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(
-    circle,
-    #080808 0%,
-    rgba(8, 8, 8, 0.88) 40%,
-    rgba(8, 8, 8, 0.22) 68%,
-    rgba(8, 8, 8, 0) 78%
-  );
-  animation: breath 5.6s ease-in-out infinite;
+  background: radial-gradient(circle, rgba(20, 16, 12, 0.22), rgba(20, 16, 12, 0) 68%);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.92);
 }
 
-@keyframes breath {
-  0%,
+.sound-mark.is-on {
+  animation: sound-bloom 4.2s ease-out;
+}
+
+@keyframes sound-bloom {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.88);
+  }
+  14% {
+    opacity: var(--note);
+    transform: translate(-50%, -50%) scale(1);
+  }
   100% {
-    opacity: 0.18;
-    transform: translate(-50%, -50%) scale(0.84);
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.06);
   }
-  46% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1.08);
-  }
-}
-
-.play-screen.is-touching .breath {
-  animation: none;
-  opacity: 0;
-  transition: opacity 0.7s ease;
-}
-
-.ink-bloom {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 24vmin;
-  height: 24vmin;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(
-    circle,
-    #080808 0%,
-    rgba(8, 8, 8, 0.92) 46%,
-    rgba(8, 8, 8, 0.28) 72%,
-    rgba(8, 8, 8, 0) 80%
-  );
-  transform: translate(-50%, -50%) scale(0.35);
-  opacity: 0;
-  transition: opacity 0.35s ease, transform 0.45s ease;
-}
-
-.ink-bloom.live {
-  opacity: 1;
-  transform: translate(-50%, -50%) scale(1);
 }

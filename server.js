@@ -53,14 +53,33 @@ app.get('/api/qr', async (req, res) => {
 });
 
 io.on('connection', (socket) => {
-  socket.on('create-room', () => {
+  socket.on('create-room', (payload) => {
+    const requested = String(payload && payload.code ? payload.code : '').trim();
+    if (/^\d{4}$/.test(requested)) {
+      const existing = rooms.get(requested);
+      if (existing && !existing.hostId) {
+        existing.hostId = socket.id;
+        if (existing.closing) {
+          clearTimeout(existing.closing);
+          existing.closing = null;
+        }
+        socket.join(requested);
+        socket.data.role = 'host';
+        socket.data.code = requested;
+        socket.emit('room-created', { code: requested });
+        if (existing.controllerId) socket.emit('controller-joined');
+        console.log(`[room] ${requested} host returned`);
+        return;
+      }
+    }
+
     if (socket.data.role === 'host' && rooms.has(socket.data.code)) {
       socket.emit('room-created', { code: socket.data.code });
       return;
     }
 
     const code = createRoomCode();
-    rooms.set(code, { hostId: socket.id, controllerId: null });
+    rooms.set(code, { hostId: socket.id, controllerId: null, closing: null, controllerLeft: null });
     socket.join(code);
     socket.data.role = 'host';
     socket.data.code = code;
@@ -81,23 +100,30 @@ io.on('connection', (socket) => {
     }
 
     if (room.controllerId && room.controllerId !== socket.id) {
-      socket.emit('join-result', {
-        ok: false,
-        message: '이 방에는 이미 컨트롤러가 연결되어 있습니다.',
-      });
-      return;
+      const current = io.sockets.sockets.get(room.controllerId);
+      if (current && current.connected) {
+        socket.emit('join-result', {
+          ok: false,
+          message: '이 방에는 이미 컨트롤러가 연결되어 있습니다.',
+        });
+        return;
+      }
     }
 
     if (socket.data.code && socket.data.code !== code) {
       socket.leave(socket.data.code);
     }
 
+    if (room.controllerLeft) {
+      clearTimeout(room.controllerLeft);
+      room.controllerLeft = null;
+    }
     room.controllerId = socket.id;
     socket.join(code);
     socket.data.role = 'controller';
     socket.data.code = code;
     socket.emit('join-result', { ok: true, code });
-    io.to(room.hostId).emit('controller-joined');
+    sendHost(room, 'controller-joined');
     console.log(`[room] ${code} controller joined`);
   });
 
@@ -108,7 +134,7 @@ io.on('connection', (socket) => {
     if (!room || room.controllerId !== socket.id) return;
     if (!payload || payload.name !== 'A') return;
 
-    io.to(room.hostId).emit('input', { name: 'A' });
+    sendHost(room, 'input', { name: 'A' });
     console.log(`[room] ${socket.data.code} input A`);
   });
 
@@ -122,7 +148,7 @@ io.on('connection', (socket) => {
     const y = clampUnit(payload && payload.y);
     if (x === null || y === null) return;
 
-    io.to(room.hostId).emit('orientation', { x, y });
+    sendHost(room, 'orientation', { x, y });
   });
 
   socket.on('touch', (payload) => {
@@ -148,7 +174,7 @@ io.on('connection', (socket) => {
       touch[`y${suffix}`] = py;
       touch[`active${suffix}`] = payload[`active${suffix}`] ? 1 : 0;
     });
-    io.to(room.hostId).emit('touch', touch);
+    sendHost(room, 'touch', touch);
   });
 
   socket.on('disconnect', () => {
@@ -157,19 +183,35 @@ io.on('connection', (socket) => {
     if (!room) return;
 
     if (role === 'host' && room.hostId === socket.id) {
-      io.to(code).emit('room-closed');
-      rooms.delete(code);
-      console.log(`[room] ${code} closed`);
+      room.hostId = null;
+      room.closing = setTimeout(() => {
+        const current = rooms.get(code);
+        if (!current || current.hostId) return;
+        io.to(code).emit('room-closed');
+        rooms.delete(code);
+        console.log(`[room] ${code} closed`);
+      }, 20000);
+      console.log(`[room] ${code} host paused`);
       return;
     }
 
     if (role === 'controller' && room.controllerId === socket.id) {
       room.controllerId = null;
-      io.to(room.hostId).emit('controller-left');
-      console.log(`[room] ${code} controller left`);
+      room.controllerLeft = setTimeout(() => {
+        const current = rooms.get(code);
+        if (!current || current.controllerId) return;
+        sendHost(current, 'controller-left');
+        console.log(`[room] ${code} controller left`);
+      }, 8000);
     }
   });
 });
+
+function sendHost(room, event, data) {
+  if (!room || !room.hostId) return;
+  if (data === undefined) io.to(room.hostId).emit(event);
+  else io.to(room.hostId).emit(event, data);
+}
 
 start();
 

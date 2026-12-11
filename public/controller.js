@@ -1,5 +1,14 @@
 const socket = io();
 const audio = window.ConcertoAudio.create({ defer: true, level: 1.7 });
+const soundMark = document.querySelector('.sound-mark');
+
+audio.onNote((index, level) => {
+  if (!soundMark || controls.hidden) return;
+  soundMark.style.setProperty('--note', String(Math.min(0.72, 0.18 + level * 7)));
+  soundMark.classList.remove('is-on');
+  void soundMark.offsetWidth;
+  soundMark.classList.add('is-on');
+});
 
 function wakeAudio() {
   audio.unlock();
@@ -12,15 +21,16 @@ const messageEl = document.getElementById('join-message');
 const controls = document.getElementById('controls');
 
 let joined = false;
-let drawing = false;
+let rejoinTries = 0;
+let rejoinTimer = 0;
 
 const presetCode = new URLSearchParams(location.search).get('code') || '';
-let autoJoinPending = /^\d{4}$/.test(presetCode);
-if (autoJoinPending) codeInput.value = presetCode;
+if (/^\d{4}$/.test(presetCode)) codeInput.value = presetCode;
 
 function sendJoin() {
   const code = codeInput.value.trim();
-  messageEl.textContent = '연결하는 중';
+  if (!/^\d{4}$/.test(code)) return;
+  if (!joined) messageEl.textContent = '연결하는 중';
   socket.emit('join-room', { code });
 }
 
@@ -28,26 +38,26 @@ form.addEventListener('submit', (event) => {
   event.preventDefault();
   wakeAudio();
   grantFromGesture();
-  autoJoinPending = false;
   sendJoin();
 });
 
-function maybeAutoJoin() {
-  if (!autoJoinPending || joined) return;
-  autoJoinPending = false;
-  sendJoin();
-}
-
-socket.on('connect', maybeAutoJoin);
-if (socket.connected) maybeAutoJoin();
+socket.on('connect', sendJoin);
+if (socket.connected) sendJoin();
 
 socket.on('join-result', (result) => {
   if (!result.ok) {
-    joined = false;
-    messageEl.textContent = result.message;
+    if (joined && rejoinTries < 8) {
+      rejoinTries += 1;
+      clearTimeout(rejoinTimer);
+      rejoinTimer = window.setTimeout(sendJoin, 1500);
+      return;
+    }
+    showJoin(result.message);
     return;
   }
 
+  rejoinTries = 0;
+  clearTimeout(rejoinTimer);
   joined = true;
   joinScreen.hidden = true;
   form.hidden = true;
@@ -60,14 +70,8 @@ socket.on('room-closed', () => {
   showJoin('작품 화면이 닫혔습니다. 새 방 코드를 입력하세요.');
 });
 
-socket.on('disconnect', () => {
-  if (!joined) return;
-  showJoin('연결이 끊어졌습니다. 같은 방 코드로 다시 연결하세요.');
-});
-
 function showJoin(message) {
   joined = false;
-  drawing = false;
   clearFingers();
   controls.hidden = true;
   joinScreen.hidden = false;
@@ -75,9 +79,6 @@ function showJoin(message) {
   messageEl.textContent = message;
   document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff');
 }
-
-const blooms = [...document.querySelectorAll('#controls .ink-bloom')];
-const freeBlooms = [...blooms];
 
 let sensorListening = false;
 let sensorBase = null;
@@ -159,7 +160,6 @@ function round3(value) {
 
 const pad = document.querySelector('.pad');
 const fingers = new Map();
-const fingerBlooms = new Map();
 const slots = [null, null, null, null];
 let touchTimer = 0;
 let lastHapticAt = 0;
@@ -186,21 +186,16 @@ pad.addEventListener('click', () => {
 pad.addEventListener('pointerdown', (event) => {
   wakeAudio();
   if (event.target.closest('button, input, label')) return;
-  if (fingers.has(event.pointerId) || fingers.size >= 4 || freeBlooms.length === 0) return;
+  if (fingers.has(event.pointerId) || fingers.size >= 4) return;
   const point = pointFrom(event);
   if (claimSlot(event.pointerId, point) < 0) return;
   fingers.set(event.pointerId, point);
-  const mark = freeBlooms.shift();
-  fingerBlooms.set(event.pointerId, mark);
   try {
     pad.setPointerCapture(event.pointerId);
   } catch (error) {
     // 합성 이벤트에는 포인터를 붙잡을 수 없다.
   }
-  drawing = true;
-  syncBreath();
   if (fingers.size === 1) hapticTap();
-  showMark(mark, point, true);
   queueTouch(true);
 });
 
@@ -208,7 +203,6 @@ pad.addEventListener('pointermove', (event) => {
   if (!fingers.has(event.pointerId)) return;
   const point = smoothSlot(event.pointerId, pointFrom(event));
   fingers.set(event.pointerId, point);
-  showMark(fingerBlooms.get(event.pointerId), point, false);
   queueTouch(false);
 });
 
@@ -272,53 +266,16 @@ function releaseFinger(id) {
   const index = slotIndex(id);
   if (index >= 0) slots[index] = null;
   fingers.delete(id);
-  const mark = fingerBlooms.get(id);
-  releaseBloom(mark);
-  if (mark) freeBlooms.push(mark);
-  fingerBlooms.delete(id);
-  drawing = fingers.size > 0;
-  syncBreath();
   queueTouch(true);
-}
-
-function syncBreath() {
-  controls.classList.toggle('is-touching', fingers.size > 0);
 }
 
 function clearFingers() {
   slots.fill(null);
   fingers.clear();
-  fingerBlooms.clear();
-  freeBlooms.length = 0;
-  blooms.forEach((mark) => {
-    releaseBloom(mark);
-    freeBlooms.push(mark);
-  });
-  syncBreath();
   queueTouch(true);
 }
 
-function releaseBloom(mark) {
-  if (!mark) return;
-  mark.classList.remove('live');
-}
-
-function showMark(mark, point, grow) {
-  if (!mark || !point) return;
-  mark.style.left = `${point.clientX}px`;
-  mark.style.top = `${point.clientY}px`;
-  if (!grow || mark.classList.contains('live')) return;
-  void mark.offsetWidth;
-  mark.classList.add('live');
-}
-
 function queueTouch(immediate) {
-  const points = [...fingers.values()];
-  points.forEach((point, index) => {
-    const suffix = index === 0 ? '' : String(index + 1);
-    lastTouch[`x${suffix}`] = point.x;
-    lastTouch[`y${suffix}`] = point.y;
-  });
   if (immediate) {
     flushTouch();
     return;

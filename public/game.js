@@ -7,7 +7,7 @@ const field = document.getElementById('field');
 const layers = window.ConcertoLayers.create(field);
 const audio = window.ConcertoAudio.create();
 audio.onNote((index, level) => {
-  layers.note(index, level >= 0.04 ? 1 : 0.35);
+  layers.note(index, level);
 });
 
 function wakeAudio() {
@@ -20,12 +20,30 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') wakeAudio();
 });
 
+function savedRoom() {
+  try {
+    return sessionStorage.getItem('concerto-room') || '';
+  } catch (error) {
+    return '';
+  }
+}
+
+function rememberRoom(code) {
+  try {
+    sessionStorage.setItem('concerto-room', code);
+  } catch (error) {
+    // 저장을 못해도 이번 연결은 그대로 둔다.
+  }
+}
+
 socket.on('connect', () => {
-  setStatus('방 코드를 만드는 중', 'waiting');
-  socket.emit('create-room');
+  const code = savedRoom();
+  setStatus(/^\d{4}$/.test(code) ? '다시 연결하는 중' : '방 코드를 만드는 중', 'waiting');
+  socket.emit('create-room', /^\d{4}$/.test(code) ? { code } : {});
 });
 
 socket.on('room-created', ({ code }) => {
+  rememberRoom(code);
   codeEl.textContent = code;
   setStatus('컨트롤러를 기다리는 중', 'waiting');
   showPhoneLink();
@@ -56,7 +74,7 @@ socket.on('input', () => {
 });
 
 socket.on('disconnect', () => {
-  setStatus('서버와 연결이 끊어졌습니다', 'error');
+  setStatus('다시 연결하는 중', 'waiting');
 });
 
 const phoneQrEl = document.getElementById('phone-qr');
