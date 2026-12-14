@@ -18,6 +18,7 @@ window.ConcertoLayers = {
     let shake = 0;
     let pendingShake = 0;
     let jolt = 0;
+    let wander = new Float32Array(0);
     let width = 0;
     let height = 0;
     let last = 0;
@@ -69,7 +70,7 @@ window.ConcertoLayers = {
       grains.push(x, y, alpha, size);
     }
 
-    function paintLiving(time) {
+    function paintLiving(time, dt) {
       const spot = clusters[0];
       const cx = spot ? spot.x : width * 0.5;
       const cy = spot ? spot.y : height * 0.5;
@@ -79,25 +80,36 @@ window.ConcertoLayers = {
       const dirx = span > 0.001 ? tilt.x / span : 0;
       const diry = span > 0.001 ? tilt.y / span : 0;
       const energy = Math.min(1, lean * 0.72 + jolt);
+      const count = grains.length / 4;
+      if (wander.length < count * 2) {
+        const next = new Float32Array(count * 2);
+        next.set(wander);
+        wander = next;
+      }
+      const keep = Math.exp(-Math.min(0.05, dt) * 2.4);
+      const stepScale = Math.sqrt(Math.min(3, Math.max(0.2, dt * 60)));
       sheetCtx.clearRect(0, 0, width, height);
       sheetCtx.fillStyle = '#0c0a08';
       for (let i = 0; i < grains.length; i += 4) {
         const phase = i * 0.37;
         const dist = Math.min(1, Math.hypot(grains[i] - cx, grains[i + 1] - cy) / reach);
-        const breath = 0.85 * (0.2 + dist * 1.05);
         const felt = Math.min(1.15, shake + (heldCount() > 0 ? 0.16 : 0));
         const music = felt * (1.9 + dist * 10.4);
         const amp = energy * (1.05 + dist * 5.5);
         const alongShake = Math.sin(time * 5.4 + phase) * amp
           + Math.sin(time * 8.8 + phase * 1.6) * amp * 0.4;
         const crossShake = Math.cos(time * 6.7 + phase * 0.9) * amp * 0.32;
-        const ox = Math.sin(time * 0.62 + phase) * breath
-          + Math.sin(time * 0.21 + phase * 0.55) * breath * 0.45
+        const slot = i / 2;
+        const spread = 0.18 + dist * 0.95;
+        const wx = wander[slot] * keep + (Math.random() - 0.5) * spread * stepScale;
+        const wy = wander[slot + 1] * keep + (Math.random() - 0.5) * spread * stepScale;
+        wander[slot] = wx;
+        wander[slot + 1] = wy;
+        const ox = wx
           + Math.sin(time * 2.6 + phase) * music
           + dirx * alongShake
           - diry * crossShake;
-        const oy = Math.cos(time * 0.47 + phase * 1.17) * breath
-          + Math.cos(time * 0.17 + phase * 0.33) * breath * 0.4
+        const oy = wy
           + Math.cos(time * 2.2 + phase * 1.3) * music
           + diry * alongShake
           + dirx * crossShake;
@@ -169,6 +181,7 @@ window.ConcertoLayers = {
         { x: width * 0.5, y: height * 0.5, r: radius, base: radius },
       ];
       sheetCtx.fillStyle = '#0c0a08';
+      wander = new Float32Array(0);
       clusters.forEach((spot) => carbon(spot.x, spot.y, spot.r));
       centerForms();
       containForms();
@@ -267,7 +280,7 @@ window.ConcertoLayers = {
         pendingShake = 0;
       }
       if (shake > 0) shake *= Math.exp(-dt * 0.7);
-      if (formed) paintLiving(last);
+      if (formed) paintLiving(last, dt);
     }
 
     function step(now) {
