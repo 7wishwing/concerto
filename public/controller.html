@@ -6,37 +6,17 @@
     <meta name="theme-color" content="#ffffff" />
     <meta name="color-scheme" content="light" />
     <title>CONCERTO — 컨트롤러</title>
-    <link rel="stylesheet" href="/style.css?v=sound" />
+    <link rel="stylesheet" href="/style.css?v=hold" />
   </head>
   <body class="screen-controller">
     <main class="pad">
-      <section id="join-screen">
-      <p class="wordmark">CONCERTO</p>
-      <h1 class="pad-title">연결</h1>
-
-      <form id="join-form" class="join-form">
-        <label class="label" for="code">방 코드</label>
-        <input
-          id="code"
-          class="code-input"
-          name="code"
-          inputmode="numeric"
-          autocomplete="off"
-          maxlength="4"
-          placeholder="0000"
-          required
-        />
-        <button class="join-button" type="submit">연결</button>
-        <p id="join-message" class="join-message" role="status"></p>
-      </form>
-      </section>
-
-      <section id="controls" class="controls play-screen" hidden>
+      <section id="controls" class="controls play-screen">
         <div class="sound-mark" aria-hidden="true"></div>
+        <p id="link-status" class="instrument-status" data-state="waiting">연결하는 중</p>
       </section>
     </main>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="/audio.js?v=climb"></script>
-    <script src="/controller.js?v=sound"></script>
+    <script src="/audio.js?v=cell"></script>
+    <script src="/controller.js?v=tilt"></script>
   </body>
 </html>

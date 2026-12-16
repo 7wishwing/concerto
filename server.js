@@ -32,7 +32,12 @@ app.get('/api/info', (_req, res) => {
     httpsPort: httpsReady ? HTTPS_PORT : null,
     addresses: listLanIPv4(),
     publicBase: readPublicBase(),
+    instrument: instrumentCode(),
   });
+});
+
+app.get('/api/instrument', (_req, res) => {
+  res.json({ code: instrumentCode() });
 });
 
 app.get('/api/qr', async (req, res) => {
@@ -55,31 +60,38 @@ app.get('/api/qr', async (req, res) => {
 io.on('connection', (socket) => {
   socket.on('create-room', (payload) => {
     const requested = String(payload && payload.code ? payload.code : '').trim();
-    if (/^\d{4}$/.test(requested)) {
-      const existing = rooms.get(requested);
-      if (existing && !existing.hostId) {
-        existing.hostId = socket.id;
-        if (existing.closing) {
-          clearTimeout(existing.closing);
-          existing.closing = null;
-        }
-        socket.join(requested);
-        socket.data.role = 'host';
-        socket.data.code = requested;
-        socket.emit('room-created', { code: requested });
-        if (existing.controllerId) socket.emit('controller-joined');
-        console.log(`[room] ${requested} host returned`);
+    const code = /^\d{4}$/.test(requested) ? requested : instrumentCode();
+    const existing = rooms.get(code);
+    if (existing) {
+      const previous = existing.hostId && io.sockets.sockets.get(existing.hostId);
+      if (previous && previous.connected && previous.id !== socket.id) {
+        socket.emit('room-busy');
         return;
       }
-    }
-
-    if (socket.data.role === 'host' && rooms.has(socket.data.code)) {
-      socket.emit('room-created', { code: socket.data.code });
+      if (existing.closing) {
+        clearTimeout(existing.closing);
+        existing.closing = null;
+      }
+      existing.hostId = socket.id;
+      existing.hold = existing.hold || code === instrumentCode();
+      socket.join(code);
+      socket.data.role = 'host';
+      socket.data.code = code;
+      socket.emit('room-created', { code });
+      const controller = existing.controllerId && io.sockets.sockets.get(existing.controllerId);
+      if (controller && controller.connected) socket.emit('controller-joined');
+      else existing.controllerId = null;
+      console.log(`[room] ${code} host returned`);
       return;
     }
 
-    const code = createRoomCode();
-    rooms.set(code, { hostId: socket.id, controllerId: null, closing: null, controllerLeft: null });
+    rooms.set(code, {
+      hostId: socket.id,
+      controllerId: null,
+      closing: null,
+      controllerLeft: null,
+      hold: code === instrumentCode(),
+    });
     socket.join(code);
     socket.data.role = 'host';
     socket.data.code = code;
@@ -89,12 +101,23 @@ io.on('connection', (socket) => {
 
   socket.on('join-room', (payload) => {
     const code = String(payload && payload.code ? payload.code : '').trim();
-    const room = rooms.get(code);
+    let room = rooms.get(code);
+    if (!room && code === instrumentCode()) {
+      room = {
+        hostId: null,
+        controllerId: null,
+        closing: null,
+        controllerLeft: null,
+        hold: true,
+      };
+      rooms.set(code, room);
+    }
 
     if (!/^\d{4}$/.test(code) || !room) {
       socket.emit('join-result', {
         ok: false,
-        message: '방 코드를 다시 확인해 주세요.',
+        waiting: true,
+        message: '작품 화면을 기다리는 중',
       });
       return;
     }
@@ -184,6 +207,10 @@ io.on('connection', (socket) => {
 
     if (role === 'host' && room.hostId === socket.id) {
       room.hostId = null;
+      if (room.hold) {
+        console.log(`[room] ${code} host paused`);
+        return;
+      }
       room.closing = setTimeout(() => {
         const current = rooms.get(code);
         if (!current || current.hostId) return;
@@ -202,7 +229,7 @@ io.on('connection', (socket) => {
         if (!current || current.controllerId) return;
         sendHost(current, 'controller-left');
         console.log(`[room] ${code} controller left`);
-      }, 8000);
+      }, 60000);
     }
   });
 });
@@ -307,6 +334,19 @@ async function loadCertificate(addresses) {
   fs.writeFileSync(certPath, pems.cert);
   fs.writeFileSync(hostsPath, hosts);
   return { key: pems.private, cert: pems.cert };
+}
+
+function instrumentCode() {
+  const file = path.join(__dirname, '.instrument');
+  try {
+    const saved = fs.readFileSync(file, 'utf8').trim();
+    if (/^\d{4}$/.test(saved)) return saved;
+  } catch (error) {
+    // 처음 켜면 아래에서 하나 만든다.
+  }
+  const code = createRoomCode();
+  fs.writeFileSync(file, code);
+  return code;
 }
 
 function createRoomCode() {

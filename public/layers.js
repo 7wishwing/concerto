@@ -3,22 +3,18 @@ window.ConcertoLayers = {
     const canvas = document.createElement('canvas');
     canvas.className = 'ink-canvas';
     field.appendChild(canvas);
-    const view = canvas.getContext('2d', { alpha: false });
-    const sheet = document.createElement('canvas');
-    const sheetCtx = sheet.getContext('2d');
+    const ink = canvas.getContext('2d', { alpha: false });
+    const glow = makeGlow();
 
     const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
-    const touch = { active: 0, second: 0, third: 0, fourth: 0 };
-    const paper = document.createElement('canvas');
-    const paperCtx = paper.getContext('2d');
-    let formed = false;
-    let clusters = [];
-    let grains = [];
-    let enrich = 0;
-    let shake = 0;
-    let pendingShake = 0;
-    let jolt = 0;
-    let wander = new Float32Array(0);
+    const touch = { held: 0, x: 0.5 };
+    const heard = { low: 0, mid: 0, high: 0, flux: 0 };
+    const body = { low: 0, mid: 0, high: 0, flux: 0 };
+    const pulses = [];
+    const sparks = [];
+    const cilia = [];
+    let motes = null;
+    let sparkBursts = 0;
     let width = 0;
     let height = 0;
     let last = 0;
@@ -29,276 +25,302 @@ window.ConcertoLayers = {
       const nextW = Math.max(1, Math.round(rect.width * dpr));
       const nextH = Math.max(1, Math.round(rect.height * dpr));
       if (nextW === width && nextH === height) return;
-      const previous = width ? snapshot(sheet) : null;
-      const dx = nextW * 0.5 - width * 0.5;
-      const dy = nextH * 0.5 - height * 0.5;
       width = nextW;
       height = nextH;
-      if (formed) shiftGrains(dx, dy);
       canvas.width = width;
       canvas.height = height;
-      sheet.width = width;
-      sheet.height = height;
-      sheetCtx.clearRect(0, 0, width, height);
-      if (previous) sheetCtx.drawImage(previous, 0, 0);
-      paintFibers();
+      motes = null;
     }
 
-    function paintFibers() {
-      paper.width = width;
-      paper.height = height;
-      paperCtx.fillStyle = '#ffffff';
-      paperCtx.fillRect(0, 0, width, height);
-    }
-
-    function composite() {
-      view.filter = 'none';
-      view.globalAlpha = 1;
-      view.globalCompositeOperation = 'source-over';
-      view.drawImage(paper, 0, 0);
-      view.drawImage(sheet, 0, 0);
-    }
-
-    function heldCount() {
-      return (touch.active ? 1 : 0)
-        + (touch.second ? 1 : 0)
-        + (touch.third ? 1 : 0)
-        + (touch.fourth ? 1 : 0);
-    }
-
-    function speck(x, y, alpha, size) {
-      grains.push(x, y, alpha, size);
-    }
-
-    function paintLiving(time, dt) {
-      const spot = clusters[0];
-      const cx = spot ? spot.x : width * 0.5;
-      const cy = spot ? spot.y : height * 0.5;
-      const reach = spot ? spot.base : 1;
-      const span = Math.hypot(tilt.x, tilt.y);
-      const lean = Math.min(1, span);
-      const dirx = span > 0.001 ? tilt.x / span : 0;
-      const diry = span > 0.001 ? tilt.y / span : 0;
-      const energy = Math.min(1, lean * 0.72 + jolt);
-      const count = grains.length / 4;
-      if (wander.length < count * 2) {
-        const next = new Float32Array(count * 2);
-        next.set(wander);
-        wander = next;
-      }
-      const keep = Math.exp(-Math.min(0.05, dt) * 2.4);
-      const stepScale = Math.sqrt(Math.min(3, Math.max(0.2, dt * 60)));
-      sheetCtx.clearRect(0, 0, width, height);
-      sheetCtx.fillStyle = '#0c0a08';
-      for (let i = 0; i < grains.length; i += 4) {
-        const phase = i * 0.37;
-        const dist = Math.min(1, Math.hypot(grains[i] - cx, grains[i + 1] - cy) / reach);
-        const felt = Math.min(1.15, shake + (heldCount() > 0 ? 0.16 : 0));
-        const music = felt * (1.9 + dist * 10.4);
-        const amp = energy * (1.05 + dist * 5.5);
-        const alongShake = Math.sin(time * 5.4 + phase) * amp
-          + Math.sin(time * 8.8 + phase * 1.6) * amp * 0.4;
-        const crossShake = Math.cos(time * 6.7 + phase * 0.9) * amp * 0.32;
-        const slot = i / 2;
-        const spread = 0.18 + dist * 0.95;
-        const wx = wander[slot] * keep + (Math.random() - 0.5) * spread * stepScale;
-        const wy = wander[slot + 1] * keep + (Math.random() - 0.5) * spread * stepScale;
-        wander[slot] = wx;
-        wander[slot + 1] = wy;
-        const ox = wx
-          + Math.sin(time * 2.6 + phase) * music
-          + dirx * alongShake
-          - diry * crossShake;
-        const oy = wy
-          + Math.cos(time * 2.2 + phase * 1.3) * music
-          + diry * alongShake
-          + dirx * crossShake;
-        sheetCtx.globalAlpha = grains[i + 2];
-        sheetCtx.fillRect(grains[i] + ox, grains[i + 1] + oy, grains[i + 3], grains[i + 3]);
-      }
-      sheetCtx.globalAlpha = 1;
-    }
-
-    function hear(index, level) {
-      if (!(level > 0)) return;
-      const impulse = Math.min(1, level / 0.055);
-      if (!formed) pendingShake = Math.max(pendingShake, impulse);
-      else shake = Math.max(shake, impulse);
-    }
-
-    function carbon(cx, cy, radius) {
-      for (let i = 0; i < 20000; i += 1) {
-        const angle = Math.random() * Math.PI * 2;
-        const dist = radius * 0.3 * (Math.random() ** 1.75);
-        const fade = 1 - dist / (radius * 0.3);
-        speck(
-          cx + Math.cos(angle) * dist,
-          cy + Math.sin(angle) * dist,
-          0.78 + fade * 0.22,
-          fade > 0.5 ? 3 : 2,
-        );
-      }
-      const lobes = 8;
-      for (let lobe = 0; lobe < lobes; lobe += 1) {
-        const angle = (lobe / lobes) * Math.PI * 2 + (Math.random() - 0.5) * 0.9;
-        const place = radius * (0.16 + Math.random() * 0.34);
-        const lx = cx + Math.cos(angle) * place;
-        const ly = cy + Math.sin(angle) * place * (0.55 + Math.random() * 0.9);
-        const reach = radius * (0.14 + Math.random() * 0.22);
-        const wide = 0.55 + Math.random() * 0.9;
-        const tall = 0.45 + Math.random() * 0.85;
-        for (let i = 0; i < 1600; i += 1) {
-          const a = Math.random() * Math.PI * 2;
-          const d = reach * (Math.random() ** 0.8);
-          const fade = 1 - d / reach;
-          speck(
-            lx + Math.cos(a) * d * wide,
-            ly + Math.sin(a) * d * tall,
-            0.16 + fade * 0.5,
-            fade > 0.6 ? 2 : 1,
-          );
+    function birth() {
+      const list = [];
+      function add(count, group, rankOf) {
+        for (let i = 0; i < count; i += 1) {
+          list.push({
+            angle: Math.random() * Math.PI * 2,
+            rank: rankOf(),
+            x: width * 0.5,
+            y: height * 0.5,
+            vx: 0,
+            vy: 0,
+            seed: Math.random(),
+            group,
+          });
         }
       }
-      for (let i = 0; i < 4000; i += 1) {
-        const angle = Math.random() * Math.PI * 2;
-        const wobble = 0.78 + Math.sin(angle * 3) * 0.14 + Math.sin(angle * 7) * 0.07;
-        const dist = radius * wobble * (0.55 + Math.random() * 0.45);
-        const fade = Math.max(0, 1 - dist / (radius * 1.05));
-        speck(
-          cx + Math.cos(angle) * dist,
-          cy + Math.sin(angle) * dist,
-          fade * fade * Math.random() * 0.28,
-          1,
-        );
+      add(1500, 0, () => Math.random() ** 2 * 0.26);
+      add(2300, 0, () => 0.12 + Math.random() * 0.68);
+      add(900, 0, () => 0.82 + Math.random() * 0.16);
+      add(780, 1, () => Math.random() ** 0.7);
+      add(640, 2, () => 1.02 + Math.random() * 0.28);
+      motes = list;
+      cilia.length = 0;
+      for (let i = 0; i < 72; i += 1) {
+        cilia.push({
+          angle: Math.random() * Math.PI * 2,
+          phase: Math.random() * Math.PI * 2,
+          reach: 0.35 + Math.random() ** 1.4 * 1.8,
+          hair: Math.random(),
+        });
       }
-      sheetCtx.globalAlpha = 1;
-    }
-
-    function formImage() {
-      const span = Math.min(width, height);
-      const radius = span * 0.8;
-      clusters = [
-        { x: width * 0.5, y: height * 0.5, r: radius, base: radius },
-      ];
-      sheetCtx.fillStyle = '#0c0a08';
-      wander = new Float32Array(0);
-      clusters.forEach((spot) => carbon(spot.x, spot.y, spot.r));
-      centerForms();
-      containForms();
-      scaleForms(0.26 / 0.36);
-      centerForms();
-      formed = true;
-    }
-
-    function containForms() {
-      const limit = Math.min(width, height) * 0.36;
-      const cx = width * 0.5;
-      const cy = height * 0.5;
-      for (let i = 0; i < grains.length; i += 4) {
-        const dx = grains[i] - cx;
-        const dy = grains[i + 1] - cy;
-        const dist = Math.hypot(dx, dy);
-        if (dist <= limit) continue;
-        const pull = limit / dist;
-        grains[i] = cx + dx * pull;
-        grains[i + 1] = cy + dy * pull;
-      }
-    }
-
-    function scaleForms(factor) {
-      const cx = width * 0.5;
-      const cy = height * 0.5;
-      for (let i = 0; i < grains.length; i += 4) {
-        grains[i] = cx + (grains[i] - cx) * factor;
-        grains[i + 1] = cy + (grains[i + 1] - cy) * factor;
-      }
-      clusters.forEach((spot) => {
-        spot.x = cx + (spot.x - cx) * factor;
-        spot.y = cy + (spot.y - cy) * factor;
-        spot.r *= factor;
-        spot.base *= factor;
+      const place = heart(0);
+      motes.forEach((mote) => {
+        const home = homeOf(mote, place, 0, 0);
+        mote.x = home.x;
+        mote.y = home.y;
       });
     }
 
-    function shiftGrains(dx, dy) {
-      if (!dx && !dy) return;
-      for (let i = 0; i < grains.length; i += 4) {
-        grains[i] += dx;
-        grains[i + 1] += dy;
+    function skin(angle, time, low) {
+      return 0.58
+        + 0.24 * Math.sin(angle * 2 + 0.4)
+        + 0.14 * Math.sin(angle * 3 - time * 0.19)
+        + 0.07 * Math.cos(angle * 5 + 1.1)
+        + low * 0.035;
+    }
+
+    function heart(time) {
+      const reach = Math.min(width, height) * 0.3;
+      const cx = width * 0.5
+        + Math.sin(time * 0.17) * reach * 0.035
+        + tilt.x * reach * 0.18;
+      const cy = height * 0.5
+        + Math.cos(time * 0.13) * reach * 0.03
+        + tilt.y * reach * 0.18;
+      const ox = cx + Math.cos(time * 0.19) * reach * 0.2 + tilt.x * reach * 0.06;
+      const oy = cy + Math.sin(time * 0.15) * reach * 0.13 + tilt.y * reach * 0.06;
+      return { cx, cy, ox, oy, reach };
+    }
+
+    function homeOf(mote, place, time, low) {
+      const edge = skin(mote.angle, time, low);
+      if (mote.group === 1) {
+        const local = place.reach * 0.24 * edge * (0.25 + mote.rank * 0.75);
+        return {
+          x: place.ox + Math.cos(mote.angle) * local,
+          y: place.oy + Math.sin(mote.angle) * local,
+        };
       }
-      clusters.forEach((spot) => {
-        spot.x += dx;
-        spot.y += dy;
+      const span = mote.group === 2
+        ? place.reach * edge * mote.rank
+        : place.reach * edge * (mote.rank ** 1.05);
+      return {
+        x: place.cx + Math.cos(mote.angle) * span,
+        y: place.cy + Math.sin(mote.angle) * span,
+      };
+    }
+
+    function current(x, y, time) {
+      const scale = 0.0026;
+      const a = Math.sin(x * scale + time * 0.29) + Math.sin(y * scale * 1.31 - time * 0.2);
+      const b = Math.sin((x + y) * scale * 0.7 + time * 0.16)
+        + Math.sin((x - y) * scale * 0.48 - time * 0.12);
+      return a + b * 0.6;
+    }
+
+    function curl(x, y, time) {
+      const step = 7;
+      const dx = current(x, y + step, time) - current(x, y - step, time);
+      const dy = current(x + step, y, time) - current(x - step, y, time);
+      const mag = Math.hypot(dx, dy) || 1;
+      return { x: dx / mag, y: -dy / mag };
+    }
+
+    function gleamAt(rank) {
+      let gleam = 0;
+      for (let i = 0; i < pulses.length; i += 1) {
+        const pulse = pulses[i];
+        const front = pulse.age / 1.2;
+        const band = Math.exp(-((rank - front) ** 2) / 0.0035);
+        gleam += band * pulse.power;
+      }
+      return gleam;
+    }
+
+    function spawnSpark(x, y, nx, ny, power) {
+      if (sparks.length > 72) return;
+      sparks.push({
+        x,
+        y,
+        vx: nx * (18 + Math.random() * 28) + (Math.random() - 0.5) * 10,
+        vy: ny * (18 + Math.random() * 28) + (Math.random() - 0.5) * 10,
+        life: 0.35 + Math.random() * 0.55,
+        max: 0.35 + Math.random() * 0.55,
+        power: 0.4 + power * 0.6,
+        size: 10 + Math.random() * 16,
       });
     }
 
-    function centerForms() {
-      if (!grains.length) return;
-      let weight = 0;
-      let sx = 0;
-      let sy = 0;
-      for (let i = 0; i < grains.length; i += 4) {
-        const mass = grains[i + 2];
-        weight += mass;
-        sx += grains[i] * mass;
-        sy += grains[i + 1] * mass;
-      }
-      if (!weight) return;
-      shiftGrains(width * 0.5 - sx / weight, height * 0.5 - sy / weight);
-    }
+    function paint(time, dt) {
+      if (!motes) birth();
+      const place = heart(time);
+      const low = body.low;
+      const mid = body.mid;
+      const flux = body.flux;
+      const attend = touch.held > 0 ? 0.35 : 0;
 
-    function enrichOnce() {
-      sheetCtx.fillStyle = '#0c0a08';
-      clusters.forEach((spot) => {
-        spot.r = Math.min(spot.r * 1.01, spot.base * 1.25);
-        for (let i = 0; i < 28; i += 1) {
-          const angle = Math.random() * Math.PI * 2;
-          const reach = 0.35 + Math.random() * 0.65;
-          speck(
-            spot.x + Math.cos(angle) * spot.r * reach * 0.55 + tilt.x * 10,
-            spot.y + Math.sin(angle) * spot.r * reach * 0.55 + tilt.y * 10,
-            (1 - reach * 0.6) * Math.random() * 0.3,
+      ink.globalCompositeOperation = 'source-over';
+      ink.globalAlpha = 1;
+      ink.fillStyle = '#070706';
+      ink.fillRect(0, 0, width, height);
+
+      ink.globalCompositeOperation = 'lighter';
+      for (let lobe = 0; lobe < 16; lobe += 1) {
+        const angle = (lobe / 16) * Math.PI * 2 + time * 0.05;
+        const edge = skin(angle, time, low);
+        const dist = place.reach * edge * (0.28 + 0.22 * Math.sin(lobe * 1.7 + time * 0.23));
+        const span = place.reach * (0.5 + 0.08 * Math.sin(lobe * 2.2 + time * 0.17));
+        const lx = place.cx + Math.cos(angle) * dist;
+        const ly = place.cy + Math.sin(angle) * dist;
+        ink.globalAlpha = 0.09 + low * 0.05 + attend * 0.02;
+        ink.drawImage(glow, lx - span, ly - span, span * 2, span * 2);
+      }
+      const coreSpan = place.reach * (0.28 + low * 0.03);
+      ink.globalAlpha = 0.08 + low * 0.05 + attend * 0.03;
+      ink.drawImage(glow, place.cx - coreSpan, place.cy - coreSpan, coreSpan * 2, coreSpan * 2);
+      const organSpan = place.reach * 0.2;
+      ink.globalAlpha = 0.1 + low * 0.04;
+      ink.drawImage(glow, place.ox - organSpan, place.oy - organSpan, organSpan * 2, organSpan * 2);
+      ink.globalCompositeOperation = 'source-over';
+
+      ink.fillStyle = '#ffffff';
+      const spring = 0.85 + low * 0.35 + attend * 0.4 - mid * 0.28;
+      const speed = place.reach * (0.055 + mid * 0.2 + flux * 0.04);
+      for (let i = 0; i < motes.length; i += 1) {
+        const mote = motes[i];
+        const home = homeOf(mote, place, time, low);
+        const flow = curl(mote.x, mote.y, time + mote.seed);
+        const loose = mote.group === 2 ? 0.45 : 1;
+        const desireX = flow.x * speed * loose + (home.x - mote.x) * spring * loose;
+        const desireY = flow.y * speed * loose + (home.y - mote.y) * spring * loose;
+        const follow = 1 - Math.exp(-dt * (mote.group === 2 ? 0.8 : 1.7));
+        mote.vx += (desireX - mote.vx) * follow;
+        mote.vy += (desireY - mote.vy) * follow;
+        mote.x += mote.vx * dt;
+        mote.y += mote.vy * dt;
+
+        const gleam = gleamAt(mote.rank);
+        let alpha;
+        if (mote.group === 2) alpha = 0.035 + mote.seed * 0.06 + gleam * 0.12;
+        else if (mote.group === 1) alpha = 0.22 + (1 - mote.rank) * 0.4 + gleam * 0.4;
+        else if (mote.rank < 0.22) alpha = 0.24 + (0.22 - mote.rank) * 1.3 + gleam * 0.4;
+        else if (mote.rank > 0.84) alpha = 0.1 + (mote.rank - 0.84) * 0.45 + gleam * 0.35;
+        else alpha = 0.14 + mote.seed * 0.16 + gleam * 0.32;
+        alpha = Math.min(0.92, alpha);
+        const size = mote.rank < 0.14 || (mote.group === 1 && mote.rank < 0.35) ? 2 : 1;
+        ink.globalAlpha = alpha;
+        ink.fillRect(mote.x, mote.y, size, size);
+      }
+
+      ink.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < motes.length; i += 5) {
+        const mote = motes[i];
+        if (mote.group === 2 || mote.rank > 0.2) continue;
+        const span = 18 + (0.2 - mote.rank) * 90 + low * 16;
+        ink.globalAlpha = 0.03 + low * 0.025 + attend * 0.015;
+        ink.drawImage(glow, mote.x - span, mote.y - span, span * 2, span * 2);
+      }
+
+      ink.globalCompositeOperation = 'source-over';
+      ink.fillStyle = '#ffffff';
+      for (let i = 0; i < cilia.length; i += 1) {
+        const hair = cilia[i];
+        const edge = skin(hair.angle, time, low);
+        const baseR = place.reach * edge * 0.96;
+        const bx = place.cx + Math.cos(hair.angle) * baseR;
+        const by = place.cy + Math.sin(hair.angle) * baseR;
+        const wave = Math.sin(time * (0.8 + mid * 1.5) + hair.phase)
+          * (7 + mid * 16 + flux * 6)
+          * hair.reach;
+        const nx = Math.cos(hair.angle);
+        const ny = Math.sin(hair.angle);
+        const len = (16 + mid * 34 + body.high * 10) * hair.reach;
+        const tipX = bx + nx * len - ny * wave;
+        const tipY = by + ny * len + nx * wave;
+        for (let step = 0; step < 5; step += 1) {
+          const t = step / 4;
+          ink.globalAlpha = (1 - t) * (0.16 + hair.hair * 0.22) * (0.7 + mid * 0.4);
+          ink.fillRect(
+            bx + (tipX - bx) * t,
+            by + (tipY - by) * t,
+            1,
             1,
           );
         }
-      });
-      sheetCtx.globalAlpha = 1;
-    }
-
-    function draw(dt) {
-      const fingers = heldCount();
-      if (!formed && fingers > 0) formImage();
-      if (fingers > 0 && formed) {
-        enrich += dt;
-        if (enrich > 0.2) {
-          enrich = 0;
-          enrichOnce();
+        if (sparkBursts > 0 && hair.hair > 0.82) {
+          spawnSpark(tipX, tipY, nx, ny, 0.7);
+          sparkBursts -= 1;
         }
       }
-      if (pendingShake) {
-        shake = Math.max(shake, pendingShake);
-        pendingShake = 0;
+
+      if (sparkBursts > 0) {
+        const angle = Math.random() * Math.PI * 2;
+        const edge = skin(angle, time, low);
+        const nx = Math.cos(angle);
+        const ny = Math.sin(angle);
+        spawnSpark(
+          place.cx + nx * place.reach * edge,
+          place.cy + ny * place.reach * edge,
+          nx,
+          ny,
+          1,
+        );
+        sparkBursts -= 1;
       }
-      if (shake > 0) shake *= Math.exp(-dt * 0.7);
-      if (formed) paintLiving(last, dt);
+      if (body.high > 0.08 && Math.random() < body.high * 0.22 + flux * 0.28) {
+        const angle = Math.random() * Math.PI * 2;
+        const edge = skin(angle, time, low);
+        const depth = 0.25 + Math.random() * 0.7;
+        const nx = Math.cos(angle);
+        const ny = Math.sin(angle);
+        spawnSpark(
+          place.cx + nx * place.reach * edge * depth,
+          place.cy + ny * place.reach * edge * depth,
+          nx * 0.4,
+          ny * 0.4,
+          body.high * 0.7,
+        );
+      }
+
+      ink.globalCompositeOperation = 'lighter';
+      for (let i = sparks.length - 1; i >= 0; i -= 1) {
+        const spark = sparks[i];
+        spark.life -= dt;
+        if (spark.life <= 0) {
+          sparks.splice(i, 1);
+          continue;
+        }
+        spark.x += spark.vx * dt;
+        spark.y += spark.vy * dt;
+        spark.vx *= Math.exp(-dt * 1.4);
+        spark.vy *= Math.exp(-dt * 1.4);
+        const fade = spark.life / spark.max;
+        ink.globalAlpha = fade * spark.power * 0.85;
+        const size = spark.size * (0.7 + fade);
+        ink.drawImage(glow, spark.x - size, spark.y - size, size * 2, size * 2);
+      }
+      ink.globalAlpha = 1;
+      ink.globalCompositeOperation = 'source-over';
     }
 
     function step(now) {
       resize();
       if (!width || !height) return;
       const seconds = now / 1000;
-      const dt = last ? Math.min(0.05, seconds - last) : 0.016;
+      const dt = last ? Math.min(0.05, Math.max(0, seconds - last)) : 0.016;
       last = seconds;
-
-      const prevX = tilt.x;
-      const prevY = tilt.y;
-      tilt.x = lerp(tilt.x, tilt.tx, 0.06);
-      tilt.y = lerp(tilt.y, tilt.ty, 0.06);
-      const moved = Math.hypot(tilt.x - prevX, tilt.y - prevY);
-      jolt = Math.min(1, jolt * Math.exp(-dt * 2.8) + moved * 14);
-
-      draw(dt);
-      composite();
+      const glide = 1 - Math.exp(-dt * 0.75);
+      tilt.x = lerp(tilt.x, tilt.tx, glide);
+      tilt.y = lerp(tilt.y, tilt.ty, glide);
+      body.low = lerp(body.low, heard.low, 1 - Math.exp(-dt * 0.65));
+      body.mid = lerp(body.mid, heard.mid, 1 - Math.exp(-dt * 1.7));
+      body.high = lerp(body.high, heard.high, 1 - Math.exp(-dt * 4.5));
+      body.flux = lerp(body.flux, heard.flux, 1 - Math.exp(-dt * 3.2));
+      for (let i = pulses.length - 1; i >= 0; i -= 1) {
+        pulses[i].age += dt;
+        if (pulses[i].age > 1.35) pulses.splice(i, 1);
+      }
+      paint(seconds, dt);
     }
 
     window.addEventListener('resize', resize);
@@ -306,32 +328,59 @@ window.ConcertoLayers = {
 
     return {
       setTouch(sample) {
-        touch.active = sample && sample.active ? 1 : 0;
-        touch.second = sample && sample.active2 ? 1 : 0;
-        touch.third = sample && sample.active3 ? 1 : 0;
-        touch.fourth = sample && sample.active4 ? 1 : 0;
+        const held = (sample && sample.active ? 1 : 0)
+          + (sample && sample.active2 ? 1 : 0)
+          + (sample && sample.active3 ? 1 : 0)
+          + (sample && sample.active4 ? 1 : 0);
+        touch.held = held;
+        if (sample && Number.isFinite(sample.x)) touch.x = sample.x;
       },
       setGyro(sample) {
-        if (!Number.isFinite(sample.x) || !Number.isFinite(sample.y)) return;
+        if (!sample || !Number.isFinite(sample.x) || !Number.isFinite(sample.y)) return;
         tilt.tx = sample.x;
         tilt.ty = sample.y;
       },
-      note: hear,
+      note(index, level) {
+        if (!(level > 0)) return;
+        const power = Math.min(1, level / 0.05);
+        pulses.push({ age: 0, power });
+        if (pulses.length > 4) pulses.shift();
+        sparkBursts += 6 + Math.round(power * 5);
+      },
+      feel(sample) {
+        if (!sample) return;
+        heard.low = clamp01(sample.low || 0);
+        heard.mid = clamp01(sample.mid || 0);
+        heard.high = clamp01(sample.high || 0);
+        heard.flux = clamp01(sample.flux || 0);
+      },
+      beat() {},
       pulse() {},
       step,
     };
   },
-
 };
 
-function snapshot(source) {
-  const copy = document.createElement('canvas');
-  copy.width = source.width;
-  copy.height = source.height;
-  copy.getContext('2d').drawImage(source, 0, 0);
-  return copy;
+function makeGlow() {
+  const size = 96;
+  const sprite = document.createElement('canvas');
+  sprite.width = size;
+  sprite.height = size;
+  const brush = sprite.getContext('2d');
+  const light = brush.createRadialGradient(48, 48, 0, 48, 48, 48);
+  light.addColorStop(0, 'rgba(255,255,255,0.95)');
+  light.addColorStop(0.18, 'rgba(255,255,255,0.32)');
+  light.addColorStop(0.42, 'rgba(255,255,255,0.07)');
+  light.addColorStop(1, 'rgba(255,255,255,0)');
+  brush.fillStyle = light;
+  brush.fillRect(0, 0, size, size);
+  return sprite;
 }
 
 function lerp(from, to, amount) {
   return from + (to - from) * amount;
+}
+
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
 }

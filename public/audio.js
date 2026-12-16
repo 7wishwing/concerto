@@ -13,7 +13,12 @@ window.ConcertoAudio = {
       speed: 0,
     };
     const gyro = { x: 0, y: 0, tx: 0, ty: 0 };
-    const melody = [293.66, 329.63, 369.99, 440];
+    const colors = [
+      [329.63, 392, 493.88],
+      [329.63, 493.88, 587.33],
+      [392, 493.88, 587.33],
+      [493.88, 587.33, 659.25],
+    ];
     let ctx = null;
     let master = null;
     let oceanLow = null;
@@ -24,6 +29,8 @@ window.ConcertoAudio = {
     let shore = null;
     let beach = null;
     let beachGain = null;
+    let house = null;
+    let houseGain = null;
     let opened = false;
     let held = 0;
     let pendingNotes = [];
@@ -31,7 +38,12 @@ window.ConcertoAudio = {
     let phrase = 0;
     let nextIdle = 0;
     let lastBell = 0;
-    let voiced = -1;
+    let flickX = 0;
+    let flickY = 0;
+    let lastStrike = 0;
+    let ear = null;
+    let earBins = null;
+    let earPrev = null;
     const noteListeners = [];
     const unheard = [];
 
@@ -42,6 +54,13 @@ window.ConcertoAudio = {
         if (pending && typeof pending.catch === 'function') pending.catch(() => {});
       }
       startBeach();
+      startHouse();
+    }
+
+    function startHouse() {
+      if (!house || !house.paused) return;
+      const pending = house.play();
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
     }
 
     function startBeach() {
@@ -57,6 +76,12 @@ window.ConcertoAudio = {
       master = ctx.createGain();
       master.gain.value = 0.0001;
       master.connect(ctx.destination);
+      ear = ctx.createAnalyser();
+      ear.fftSize = 2048;
+      ear.smoothingTimeConstant = 0.7;
+      master.connect(ear);
+      earBins = new Uint8Array(ear.frequencyBinCount);
+      earPrev = new Uint8Array(ear.frequencyBinCount);
 
       shore = makeShore(ctx, 8);
       const low = ctx.createBufferSource();
@@ -111,6 +136,20 @@ window.ConcertoAudio = {
       beachSource.connect(beachFilter);
       beachFilter.connect(beachGain);
       beachGain.connect(master);
+
+      house = document.createElement('audio');
+      house.src = '/audio/ink-wash-house-loop-v2.mp3';
+      house.loop = true;
+      house.preload = 'auto';
+      house.playsInline = true;
+      house.setAttribute('playsinline', '');
+      house.hidden = true;
+      document.body.appendChild(house);
+      const houseSource = ctx.createMediaElementSource(house);
+      houseGain = ctx.createGain();
+      houseGain.gain.value = 0.0001;
+      houseSource.connect(houseGain);
+      houseGain.connect(master);
     }
 
     function setTouch(sample) {
@@ -128,7 +167,7 @@ window.ConcertoAudio = {
       if (xs.length > held) {
         xs.slice(held).forEach((x, index) => {
           const place = held + index;
-          pendingNotes.push({ x, level: place === 0 ? 0.055 : 0.032, hammer: place === 0 });
+          pendingNotes.push({ x, level: place === 0 ? 0.05 : 0.03, hammer: false });
         });
       }
       held = xs.length;
@@ -172,77 +211,100 @@ window.ConcertoAudio = {
         nextIdle = now + 5;
       }
       startBeach();
+      startHouse();
       if (beachGain) beachGain.gain.setTargetAtTime(0.05, now, 2.4);
+      if (houseGain) houseGain.gain.setTargetAtTime(0.3, now, 2.4);
 
       const tide = 0.5 + 0.5 * Math.sin(now * 0.23);
       oceanLow.gain.setTargetAtTime(0.028 + tide * 0.03, now, 1.6);
-
-      const deepNote = 73.42 * Math.pow(2, (touch.x - 0.5) * 0.16);
-      deepA.frequency.setTargetAtTime(deepNote, now, 0.9);
-      deepB.frequency.setTargetAtTime(deepNote * 1.5, now, 1);
-      deepFilter.frequency.setTargetAtTime(360 + touch.y * 80, now, 0.8);
-      const deepLevel = 0.015 + touch.active * 0.038 + Math.max(0, (touch.held || 0) - 1) * 0.008;
-      deepGain.gain.setTargetAtTime(deepLevel, now, touch.active ? 0.55 : 1.5);
-      followHeld(now);
-
-      if (now > nextIdle && now - lastBell > 3) {
-        phrase = (phrase + 1) % 4;
-        playBell(phrase, 0.016);
-        emitNote(phrase, 0.016);
-        nextIdle = now + 8.5 + (phrase % 3) * 1.4;
-      }
+      followShake(now);
     }
 
     function emitNote(index, level) {
       noteListeners.forEach((listener) => listener(index, level));
     }
 
-    function followHeld() {
-      const tilt = Math.min(1, Math.hypot(gyro.x, gyro.y));
-      const index = phrase % melody.length;
-      const steps = tilt < 0.14 ? 0 : tilt < 0.34 ? 1 : tilt < 0.56 ? 2 : 3;
-      const degree = Math.min(melody.length - 1, index + steps);
-      if (degree === voiced) return;
-      const raised = voiced > index;
-      voiced = degree;
-      if (steps === 0 && !raised) return;
-      ring(melody[degree], 0.06);
+    function senseBand(from, to) {
+      let sum = 0;
+      const last = Math.min(earBins.length, to);
+      const start = Math.min(from, last);
+      for (let i = start; i < last; i += 1) sum += earBins[i];
+      return sum / Math.max(1, last - start) / 255;
+    }
+
+    function sense() {
+      if (!ear || !ctx || ctx.state !== 'running') {
+        return { low: 0, mid: 0, high: 0, flux: 0 };
+      }
+      ear.getByteFrequencyData(earBins);
+      let flux = 0;
+      const span = Math.min(earBins.length, 180);
+      for (let i = 1; i < span; i += 1) {
+        flux += Math.abs(earBins[i] - earPrev[i]);
+        earPrev[i] = earBins[i];
+      }
+      return {
+        low: senseBand(1, 12),
+        mid: senseBand(12, 56),
+        high: senseBand(56, 180),
+        flux: Math.min(1, flux / span / 26),
+      };
+    }
+
+    function followShake(now) {
+      const flick = Math.hypot(gyro.tx - flickX, gyro.ty - flickY);
+      if (gyro.tx === flickX && gyro.ty === flickY) return;
+      flickX = gyro.tx;
+      flickY = gyro.ty;
+      if (flick < 0.08 || now - lastStrike < 0.85) return;
+      lastStrike = now;
+      strike();
+    }
+
+    function strike() {
+      chord([
+        [659.25, 659.25],
+        [987.77, 987.77],
+        [1174.66, 1174.66],
+      ], 0.07, 0.7, 1700);
     }
 
     function soundNote(note) {
-      playBell(note.index, note.level);
-      if (note.hammer) playHammer();
+      playTone(note.index, note.level);
     }
 
-    function playBell(index, level) {
-      ring(melody[index], level);
+    function playTone(index, level) {
+      const notes = colors[index % colors.length];
+      chord(notes.map((freq) => [freq, freq]), level, 1.55, 1500);
     }
 
-    function ring(freq, level) {
+    function chord(voices, level, decay, open) {
       if (!ctx || !master) return;
       const now = ctx.currentTime;
       lastBell = now;
       const voice = ctx.createGain();
+      const peak = Math.max(0.012, level);
       voice.gain.setValueAtTime(0.0001, now);
-      voice.gain.exponentialRampToValueAtTime(Math.max(0.008, level), now + 0.18);
-      voice.gain.exponentialRampToValueAtTime(0.0001, now + 4.2);
+      voice.gain.exponentialRampToValueAtTime(peak, now + 0.03);
+      voice.gain.exponentialRampToValueAtTime(peak * 0.7, now + 0.18);
+      voice.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.frequency.setValueAtTime(open, now);
+      tone.Q.value = 0.5;
+      tone.connect(voice);
       voice.connect(master);
-
-      const fundamental = ctx.createOscillator();
-      const octave = ctx.createOscillator();
-      fundamental.type = 'sine';
-      octave.type = 'sine';
-      fundamental.frequency.value = freq;
-      octave.frequency.value = freq * 2.003;
-      const air = ctx.createGain();
-      air.gain.value = 0.18;
-      fundamental.connect(voice);
-      octave.connect(air);
-      air.connect(voice);
-      fundamental.start(now);
-      octave.start(now);
-      fundamental.stop(now + 4.4);
-      octave.stop(now + 4.4);
+      voices.forEach(([from, to]) => {
+        const osc = ctx.createOscillator();
+        const part = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(from, now);
+        part.gain.value = 0.38;
+        osc.connect(part);
+        part.connect(tone);
+        osc.start(now);
+        osc.stop(now + decay + 0.06);
+      });
     }
 
     function playHammer() {
@@ -266,6 +328,7 @@ window.ConcertoAudio = {
       setTouch,
       setGyro,
       step,
+      sense,
       onNote(listener) {
         noteListeners.push(listener);
       },

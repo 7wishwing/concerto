@@ -1,4 +1,10 @@
-const socket = io();
+const socket = io({
+  reconnection: true,
+  reconnectionAttempts: Infinity,
+  reconnectionDelay: 800,
+  reconnectionDelayMax: 5000,
+  timeout: 20000,
+});
 const audio = window.ConcertoAudio.create({ defer: true, level: 1.7 });
 const soundMark = document.querySelector('.sound-mark');
 
@@ -14,71 +20,137 @@ function wakeAudio() {
   audio.unlock();
 }
 
-const joinScreen = document.getElementById('join-screen');
-const form = document.getElementById('join-form');
-const codeInput = document.getElementById('code');
-const messageEl = document.getElementById('join-message');
 const controls = document.getElementById('controls');
+const linkStatus = document.getElementById('link-status');
 
 let joined = false;
-let rejoinTries = 0;
-let rejoinTimer = 0;
+let instrument = '';
+let joinTimer = 0;
+let screenLock = null;
 
-const presetCode = new URLSearchParams(location.search).get('code') || '';
-if (/^\d{4}$/.test(presetCode)) codeInput.value = presetCode;
-
-function sendJoin() {
-  const code = codeInput.value.trim();
-  if (!/^\d{4}$/.test(code)) return;
-  if (!joined) messageEl.textContent = '연결하는 중';
-  socket.emit('join-room', { code });
+function rememberInstrument(code) {
+  try {
+    localStorage.setItem('concerto-instrument', code);
+  } catch (error) {
+    // 저장을 못해도 이번 연결은 그대로 둔다.
+  }
 }
 
-form.addEventListener('submit', (event) => {
-  event.preventDefault();
-  wakeAudio();
-  grantFromGesture();
+async function resolveInstrument() {
+  const preset = new URLSearchParams(location.search).get('code') || '';
+  if (/^\d{4}$/.test(preset)) {
+    instrument = preset;
+    rememberInstrument(preset);
+    return instrument;
+  }
+  try {
+    const response = await fetch('/api/instrument', { cache: 'no-store' });
+    const info = await response.json();
+    if (info && /^\d{4}$/.test(info.code)) {
+      instrument = info.code;
+      rememberInstrument(info.code);
+      return instrument;
+    }
+  } catch (error) {
+    // 서버가 잠깐 숨으면 저장해 둔 코드를 쓴다.
+  }
+  try {
+    const saved = localStorage.getItem('concerto-instrument') || '';
+    if (/^\d{4}$/.test(saved)) instrument = saved;
+  } catch (error) {
+    // 저장소가 없어도 다시 물어본다.
+  }
+  return instrument;
+}
+
+function setLink(text, state) {
+  if (!linkStatus) return;
+  linkStatus.textContent = text;
+  linkStatus.dataset.state = state;
+}
+
+function refreshLink() {
+  if (!joined) {
+    setLink(socket.connected ? '연결하는 중' : '다시 연결하는 중', 'waiting');
+    return;
+  }
+  if (!window.isSecureContext) {
+    setLink('기울이기는 https 로, 포트 3443 에서 열어야 켜집니다', 'waiting');
+    return;
+  }
+  if (needsGyroPermission() && !sensorListening) {
+    setLink('화면을 한 번 누르면 기울기가 켜집니다', 'waiting');
+    return;
+  }
+  setLink('연결됨', 'connected');
+}
+
+function scheduleJoin(delay) {
+  clearTimeout(joinTimer);
+  joinTimer = window.setTimeout(sendJoin, delay);
+}
+
+async function sendJoin() {
+  if (!/^\d{4}$/.test(instrument)) await resolveInstrument();
+  if (!socket.connected) {
+    refreshLink();
+    return;
+  }
+  if (!/^\d{4}$/.test(instrument)) {
+    setLink('작품 화면을 기다리는 중', 'waiting');
+    scheduleJoin(1500);
+    return;
+  }
+  if (!joined) setLink('연결하는 중', 'waiting');
+  socket.emit('join-room', { code: instrument });
+}
+
+async function holdScreen() {
+  if (!navigator.wakeLock || document.visibilityState !== 'visible') return;
+  try {
+    screenLock = await navigator.wakeLock.request('screen');
+  } catch (error) {
+    screenLock = null;
+  }
+}
+
+socket.on('connect', () => {
+  refreshLink();
   sendJoin();
 });
 
-socket.on('connect', sendJoin);
-if (socket.connected) sendJoin();
+socket.on('disconnect', () => {
+  setLink('다시 연결하는 중', 'waiting');
+});
 
 socket.on('join-result', (result) => {
   if (!result.ok) {
-    if (joined && rejoinTries < 8) {
-      rejoinTries += 1;
-      clearTimeout(rejoinTimer);
-      rejoinTimer = window.setTimeout(sendJoin, 1500);
-      return;
-    }
-    showJoin(result.message);
+    joined = false;
+    setLink(result.message || '다시 연결하는 중', 'waiting');
+    scheduleJoin(1500);
     return;
   }
-
-  rejoinTries = 0;
-  clearTimeout(rejoinTimer);
+  clearTimeout(joinTimer);
   joined = true;
-  joinScreen.hidden = true;
-  form.hidden = true;
   controls.hidden = false;
-  document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff');
   prepareGyro();
+  refreshLink();
 });
 
 socket.on('room-closed', () => {
-  showJoin('작품 화면이 닫혔습니다. 새 방 코드를 입력하세요.');
-});
-
-function showJoin(message) {
   joined = false;
   clearFingers();
-  controls.hidden = true;
-  joinScreen.hidden = false;
-  form.hidden = false;
-  messageEl.textContent = message;
-  document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff');
-}
+  setLink('다시 연결하는 중', 'waiting');
+  scheduleJoin(1500);
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  holdScreen();
+  if (socket.connected) sendJoin();
+});
+
+resolveInstrument().then(sendJoin);
 
 let sensorListening = false;
 let sensorBase = null;
@@ -142,7 +214,7 @@ function onOrientation(event) {
     const next = pendingOrientation;
     if (!next) return;
     audio.setGyro(next);
-    if (!joined) return;
+    if (!joined || !socket.connected) return;
     hapticFromGyro(next);
     if (lastOrientation && lastOrientation.x === next.x && lastOrientation.y === next.y) return;
     lastOrientation = next;
@@ -177,10 +249,14 @@ let lastTouch = {
 pad.addEventListener('touchend', () => {
   wakeAudio();
   grantFromGesture();
+  holdScreen();
+  refreshLink();
 });
 pad.addEventListener('click', () => {
   wakeAudio();
   grantFromGesture();
+  holdScreen();
+  refreshLink();
 });
 
 pad.addEventListener('pointerdown', (event) => {
@@ -312,7 +388,7 @@ function flushTouch() {
   lastTouch.x4 = sample.x4;
   lastTouch.y4 = sample.y4;
   audio.setTouch(sample);
-  socket.emit('touch', sample);
+  if (socket.connected) socket.emit('touch', sample);
 }
 
 function frame() {

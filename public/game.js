@@ -1,4 +1,10 @@
-const socket = io();
+const socket = io({
+  reconnection: true,
+  reconnectionAttempts: Infinity,
+  reconnectionDelay: 800,
+  reconnectionDelayMax: 5000,
+  timeout: 20000,
+});
 
 const codeEl = document.getElementById('room-code');
 const statusEl = document.getElementById('status');
@@ -68,41 +74,76 @@ function releaseLocalPointer(id) {
 document.addEventListener('pointerup', (event) => releaseLocalPointer(event.pointerId));
 document.addEventListener('pointercancel', (event) => releaseLocalPointer(event.pointerId));
 
-function savedRoom() {
-  try {
-    return sessionStorage.getItem('concerto-room') || '';
-  } catch (error) {
-    return '';
-  }
-}
+let instrument = '';
+let openTimer = 0;
 
 function rememberRoom(code) {
   try {
-    sessionStorage.setItem('concerto-room', code);
+    localStorage.setItem('concerto-instrument', code);
   } catch (error) {
     // 저장을 못해도 이번 연결은 그대로 둔다.
   }
 }
 
+async function resolveInstrument() {
+  try {
+    const response = await fetch('/api/instrument', { cache: 'no-store' });
+    const info = await response.json();
+    if (info && /^\d{4}$/.test(info.code)) {
+      instrument = info.code;
+      rememberRoom(info.code);
+      return instrument;
+    }
+  } catch (error) {
+    // 서버가 잠깐 숨으면 저장해 둔 코드를 쓴다.
+  }
+  try {
+    const saved = localStorage.getItem('concerto-instrument') || '';
+    if (/^\d{4}$/.test(saved)) instrument = saved;
+  } catch (error) {
+    // 저장소가 없어도 서버 응답을 기다린다.
+  }
+  return instrument;
+}
+
+function openRoom() {
+  clearTimeout(openTimer);
+  if (!socket.connected) return;
+  if (!/^\d{4}$/.test(instrument)) {
+    setStatus('악기를 준비하는 중', 'waiting');
+    resolveInstrument().then(() => {
+      if (/^\d{4}$/.test(instrument)) openRoom();
+      else openTimer = window.setTimeout(openRoom, 1000);
+    });
+    return;
+  }
+  setStatus('휴대폰 악기를 기다리는 중', 'waiting');
+  socket.emit('create-room', { code: instrument });
+}
+
 socket.on('connect', () => {
-  const code = savedRoom();
-  setStatus(/^\d{4}$/.test(code) ? '다시 연결하는 중' : '방 코드를 만드는 중', 'waiting');
-  socket.emit('create-room', /^\d{4}$/.test(code) ? { code } : {});
+  setStatus('다시 연결하는 중', 'waiting');
+  resolveInstrument().then(openRoom);
+});
+
+socket.on('room-busy', () => {
+  setStatus('작품 화면이 이미 열려 있어 다시 시도하는 중', 'waiting');
+  openTimer = window.setTimeout(openRoom, 700);
 });
 
 socket.on('room-created', ({ code }) => {
   rememberRoom(code);
   codeEl.textContent = code;
-  setStatus('컨트롤러를 기다리는 중', 'waiting');
+  setStatus('휴대폰 악기를 기다리는 중', 'waiting');
   showPhoneLink();
 });
 
 socket.on('controller-joined', () => {
-  setStatus('컨트롤러 연결됨', 'connected');
+  setStatus('휴대폰 악기 연결됨', 'connected');
 });
 
 socket.on('controller-left', () => {
-  setStatus('컨트롤러 연결이 끊어졌습니다', 'waiting');
+  setStatus('휴대폰 악기를 기다리는 중', 'waiting');
 });
 
 socket.on('orientation', (sample) => {
@@ -129,21 +170,9 @@ const phoneQrEl = document.getElementById('phone-qr');
 let publicBase = '';
 
 function showPhoneLink() {
-  if (!publicBase) return;
-  const code = (codeEl.textContent || '').trim();
-  const hasCode = /^\d{4}$/.test(code);
-  const url = hasCode ? `${publicBase}/controller?code=${code}` : `${publicBase}/controller`;
-  phoneUrlEl.textContent = url;
-  // The base is in the query so a new tunnel address is never served from cache.
-  phoneQrEl.src = `/api/qr?code=${hasCode ? code : ''}&base=${encodeURIComponent(publicBase)}`;
-  phoneQrEl.alt = '아이폰 카메라로 스캔하면 컨트롤러가 연결됩니다';
-  phoneQrEl.hidden = false;
-}
-
-function hidePhoneLink(text) {
   phoneQrEl.hidden = true;
   phoneQrEl.removeAttribute('src');
-  phoneUrlEl.textContent = text;
+  if (!phoneUrlEl.textContent) phoneUrlEl.textContent = '휴대폰에서 컨트롤러 페이지를 한 번 열고 그대로 두세요.';
 }
 
 let phoneLinkTries = 0;
@@ -153,48 +182,46 @@ function loadPhoneLink() {
   fetch('/api/info', { cache: 'no-store' })
     .then((response) => response.json())
     .then((info) => {
-      if (info.publicBase) {
-        phoneLinkTries = 0;
-        if (info.publicBase !== publicBase) {
-          publicBase = info.publicBase;
-          showPhoneLink();
-        }
-      } else {
-        publicBase = '';
-        phoneLinkTries += 1;
-        if (phoneLinkTries < 30) hidePhoneLink('아이폰 주소를 만드는 중');
-        else showLanLink(info);
-      }
-      setTimeout(loadPhoneLink, publicBase ? 5000 : 1000);
+      phoneLinkTries = 0;
+      publicBase = info.publicBase || '';
+      showBookmark(info);
+      setTimeout(loadPhoneLink, 8000);
     })
     .catch(() => {
+      phoneLinkTries += 1;
       setTimeout(loadPhoneLink, 3000);
     });
 }
 
-function showLanLink(info) {
-    if (!info.addresses || info.addresses.length === 0) {
-      phoneUrlEl.textContent = '스마트폰 주소는 노트북이 Wi-Fi에 연결되면 터미널에 표시됩니다.';
-      return;
-    }
-    const secure = Boolean(info.httpsPort);
-    const links = info.addresses
-      .map((address) => {
-        const protocol = secure ? 'https' : 'http';
-        const port = secure ? info.httpsPort : info.port;
-        return `${protocol}://${address}:${port}/controller`;
-      })
-      .join('   ·   ');
-    phoneUrlEl.textContent = secure
-      ? `${links}\n처음에는 인증서 경고가 나옵니다. 고급에서 계속 이동하면 기울기 센서를 쓸 수 있습니다.`
-      : links;
+function showBookmark(info) {
+  phoneQrEl.hidden = true;
+  phoneQrEl.removeAttribute('src');
+  if (info.publicBase) {
+    phoneUrlEl.textContent = `휴대폰에서 이 주소를 한 번 열고 그대로 두세요.\n${info.publicBase}/controller`;
+    return;
+  }
+  const address = info.addresses && info.addresses[0];
+  if (address && info.httpsPort) {
+    phoneUrlEl.textContent = `휴대폰에서 이 주소를 한 번 열고 그대로 두세요. 경고가 나오면 세부사항에서 계속하세요.\nhttps://${address}:${info.httpsPort}/controller`;
+    return;
+  }
+  if (address) {
+    phoneUrlEl.textContent = `휴대폰에서 이 주소를 한 번 열고 그대로 두세요.\nhttp://${address}:${info.port}/controller`;
+    return;
+  }
+  if (info.publicBase) {
+    phoneUrlEl.textContent = `휴대폰에서 이 주소를 한 번 열고 그대로 두세요.\n${info.publicBase}/controller`;
+    return;
+  }
+  phoneUrlEl.textContent = '노트북이 같은 와이파이에 연결되면 휴대폰 주소가 여기에 나타납니다.';
 }
 
 loadPhoneLink();
 
 function frame(now) {
-  layers.step(now);
   audio.step();
+  layers.feel(audio.sense());
+  layers.step(now);
   requestAnimationFrame(frame);
 }
 

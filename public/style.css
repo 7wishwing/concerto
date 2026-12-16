@@ -20,8 +20,8 @@ html {
 }
 
 html.paper {
-  background-color: #ffffff;
-  color-scheme: light;
+  background-color: #070706;
+  color-scheme: dark;
 }
 
 [hidden] {
@@ -348,9 +348,13 @@ body {
 }
 
 html.paper body {
-  background-color: #ffffff;
+  background-color: #070706;
   background-image: none;
-  color: #241c16;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+html.paper .field {
+  background: #070706;
 }
 
 .field {
@@ -479,6 +483,22 @@ html.paper body {
 
 .sound-mark.is-on {
   animation: sound-bloom 4.2s ease-out;
+}
+
+.instrument-status {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: max(28px, env(safe-area-inset-bottom));
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: rgba(17, 17, 17, 0.46);
+}
+
+.instrument-status[data-state="connected"] {
+  opacity: 0;
 }
 
 @keyframes sound-bloom {
