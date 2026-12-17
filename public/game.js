@@ -202,7 +202,7 @@ function showBookmark(info) {
   }
   const address = info.addresses && info.addresses[0];
   if (address && info.httpsPort) {
-    phoneUrlEl.textContent = `휴대폰에서 이 주소를 한 번 열고 그대로 두세요. 경고가 나오면 세부사항에서 계속하세요.\nhttps://${address}:${info.httpsPort}/controller`;
+    phoneUrlEl.textContent = `휴대폰은 같은 와이파이에서 이 주소로 여세요.\nhttp://${address}:${info.port}/controller\n\n기울기는 이 주소에서 켜집니다. 경고가 나오면 세부사항에서 계속하세요.\nhttps://${address}:${info.httpsPort}/controller`;
     return;
   }
   if (address) {
